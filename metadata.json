@@ -1,0 +1,6 @@
+{
+  "name": "PlayForge",
+  "description": "Tạo, chơi thử và gỡ lỗi trò chơi tự động từ video gameplay bằng AI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
