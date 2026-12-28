@@ -142,7 +142,6 @@ private fun AuthenticatedShell(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
-    // Gọi viewModel() trực tiếp bên ngoài try-catch để đúng chuẩn Jetpack Compose
     val mainViewModel: MainViewModel = viewModel(
         key = currentUserId,
         factory = viewModelFactory {
@@ -154,15 +153,15 @@ private fun AuthenticatedShell(
                     app.getString(R.string.firestore_database_id).trim()
                 }.getOrDefault("")
 
-                val db = try {
+                val db: FirebaseFirestore? = try {
                     if (databaseId.isNotEmpty() && databaseId != "(default)") {
                         FirebaseFirestore.getInstance(databaseId)
                     } else {
                         FirebaseFirestore.getInstance()
                     }
                 } catch (e: Exception) {
-                    Log.w("MainActivity", "Lỗi Firestore ($databaseId), thử fallback mặc định", e)
-                    FirebaseFirestore.getInstance()
+                    Log.w("MainActivity", "Chạy Offline không dùng Firestore: ${e.message}")
+                    null
                 }
 
                 MainViewModel.create(app, db, currentUserId)
