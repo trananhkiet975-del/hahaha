@@ -2,4 +2,5 @@
     <string name="app_name">PlayForge</string>
     <string name="accessibility_service_label">PlayForge Tự chơi Game</string>
     <string name="accessibility_service_description">Tự động thực hiện thao tác vuốt lực/góc/xoáy và chạm nút tiếp tục trong Football Legacy khi người dùng bật chế độ tự chơi từ nút nổi PlayForge.</string>
+    <string name="default_web_client_id">dummy-client-id</string>
 </resources>
