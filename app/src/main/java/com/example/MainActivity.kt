@@ -6,15 +6,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
@@ -28,9 +24,7 @@ import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.SportsSoccer
 import androidx.compose.material.icons.outlined.VideoLibrary
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
@@ -49,12 +43,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -84,7 +76,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Khởi tạo Firebase an toàn, không làm sập app nếu chưa có google-services.json
         runCatching {
             if (FirebaseApp.getApps(this).isEmpty()) {
                 FirebaseApp.initializeApp(this)
@@ -112,7 +103,6 @@ private fun AppContent() {
         runCatching { Firebase.auth }.getOrNull()
     }
 
-    // Tự động chuyển sang chế độ Offline nếu chưa có google-services.json
     if (authInstance == null) {
         AuthenticatedShell(
             currentUserId = "offline_local_user",
@@ -152,9 +142,168 @@ private fun AuthenticatedShell(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
-    var viewModelError by remember { mutableStateOf<String?>(null) }
+    // Gọi viewModel() trực tiếp bên ngoài try-catch để đúng chuẩn Jetpack Compose
+    val mainViewModel: MainViewModel = viewModel(
+        key = currentUserId,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val databaseId = runCatching {
+                    app.getString(R.string.firestore_database_id).trim()
+                }.getOrDefault("")
 
-    val mainViewModel: MainViewModel? = remember(currentUserId) { null } ?: run {
-        if (viewModelError != null) return@run null
-        try {
-            viewModel(
+                val db = try {
+                    if (databaseId.isNotEmpty() && databaseId != "(default)") {
+                        FirebaseFirestore.getInstance(databaseId)
+                    } else {
+                        FirebaseFirestore.getInstance()
+                    }
+                } catch (e: Exception) {
+                    Log.w("MainActivity", "Lỗi Firestore ($databaseId), thử fallback mặc định", e)
+                    FirebaseFirestore.getInstance()
+                }
+
+                MainViewModel.create(app, db, currentUserId)
+            }
+        },
+    )
+
+    val currentTab by mainViewModel.currentTab.collectAsStateWithLifecycle()
+    val blueprintsState by mainViewModel.blueprintsState.collectAsStateWithLifecycle()
+    val pipelineState by mainViewModel.pipelineState.collectAsStateWithLifecycle()
+    val activeBlueprint by mainViewModel.activeBlueprint.collectAsStateWithLifecycle()
+    val statusBanner by mainViewModel.statusBanner.collectAsStateWithLifecycle()
+    val isSaving by mainViewModel.isSaving.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(statusBanner) {
+        val msg = statusBanner ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        mainViewModel.clearBanner()
+    }
+
+    BackHandler(enabled = currentTab != AppTab.AUTOPLAY) {
+        mainViewModel.selectTab(AppTab.AUTOPLAY)
+    }
+
+    val navItems = remember {
+        listOf(
+            Triple(AppTab.AUTOPLAY, Icons.Filled.AutoMode, Icons.Outlined.AutoMode),
+            Triple(AppTab.COACH, Icons.Filled.SportsSoccer, Icons.Outlined.SportsSoccer),
+            Triple(AppTab.PIPELINE, Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary),
+            Triple(AppTab.SANDBOX, Icons.Filled.BugReport, Icons.Outlined.BugReport),
+            Triple(AppTab.STUDIO, Icons.Filled.Home, Icons.Outlined.Home),
+        )
+    }
+
+    val configuration = LocalConfiguration.current
+    val useRail = configuration.screenWidthDp >= 700
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        contentWindowInsets = WindowInsets.safeDrawing,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        bottomBar = {
+            if (!useRail) {
+                NavigationBar(containerColor = SurfaceSlate) {
+                    navItems.forEach { (tab, filled, outlined) ->
+                        val selected = currentTab == tab
+                        NavigationBarItem(
+                            selected = selected,
+                            onClick = { mainViewModel.selectTab(tab) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (selected) filled else outlined,
+                                    contentDescription = tab.labelVi,
+                                )
+                            },
+                            label = { Text(tab.labelVi, maxLines = 1) },
+                            modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}"),
+                        )
+                    }
+                }
+            }
+        },
+    ) { innerPadding ->
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            if (useRail) {
+                NavigationRail(
+                    containerColor = SurfaceSlate,
+                    modifier = Modifier.fillMaxHeight(),
+                ) {
+                    navItems.forEach { (tab, filled, outlined) ->
+                        val selected = currentTab == tab
+                        NavigationRailItem(
+                            selected = selected,
+                            onClick = { mainViewModel.selectTab(tab) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (selected) filled else outlined,
+                                    contentDescription = tab.labelVi,
+                                )
+                            },
+                            label = { Text(tab.labelVi, maxLines = 1) },
+                            modifier = Modifier.testTag("rail_tab_${tab.name.lowercase()}"),
+                        )
+                    }
+                }
+            }
+
+            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                when (currentTab) {
+                    AppTab.AUTOPLAY -> AutoPlayScreen(
+                        onOpenCoach = { mainViewModel.selectTab(AppTab.COACH) },
+                    )
+                    AppTab.COACH -> FootballCoachScreen(
+                        onLoadPresetToSandbox = { preset -> mainViewModel.openInSandbox(preset) },
+                        onAnalyzeFootballVideo = { mainViewModel.selectTab(AppTab.PIPELINE) },
+                        onApplyToAutoPlay = { situation, solution ->
+                            AutoPlayController.applyShotSolution(context, situation, solution)
+                            mainViewModel.selectTab(AppTab.AUTOPLAY)
+                        },
+                        onSync3DToAutoPlay = { powerPct, curvePct, label ->
+                            AutoPlayController.updateConfig(context) { cfg ->
+                                cfg.copy(powerPercent = powerPct, curvePercent = curvePct, enableSpinSwipe = true)
+                            }
+                            AutoPlayController.recordLog("Đồng bộ từ Lab 3D", "$label • Lực $powerPct% • Xoáy $curvePct%", false)
+                            mainViewModel.selectTab(AppTab.AUTOPLAY)
+                        },
+                    )
+                    AppTab.STUDIO -> StudioScreen(
+                        blueprintsState = blueprintsState,
+                        userEmail = userEmail,
+                        onCreateFromVideo = { mainViewModel.selectTab(AppTab.PIPELINE) },
+                        onOpenBlueprint = { mainViewModel.openInSandbox(it) },
+                        onDeleteBlueprint = { mainViewModel.deleteBlueprint(it) },
+                        onSignOut = {
+                            runCatching { signOutUser(credentialManager, scope) }
+                        },
+                    )
+                    AppTab.PIPELINE -> VideoPipelineScreen(
+                        state = pipelineState,
+                        onVideoPicked = { mainViewModel.onVideoSelected(it) },
+                        onPromptChange = { mainViewModel.updateUserPrompt(it) },
+                        onStartAnalysis = { mainViewModel.runVideoPipeline(openSandboxWhenReady = false) },
+                        onOpenGeneratedInSandbox = { mainViewModel.openInSandbox(it) },
+                        onReset = { mainViewModel.resetPipeline() },
+                    )
+                    AppTab.SANDBOX -> SandboxScreen(
+                        blueprint = activeBlueprint,
+                        isSaving = isSaving,
+                        onBlueprintChange = { mainViewModel.updateActiveBlueprintLive(it) },
+                        onSaveTuning = { mainViewModel.saveActiveBlueprintTuning() },
+                        onResetToOriginal = { mainViewModel.resetActiveBlueprintToOriginal() },
+                        onRunEnded = { id, score, mode -> mainViewModel.reportRunScore(id, score, mode) },
+                        onGoToPipeline = { mainViewModel.selectTab(AppTab.PIPELINE) },
+                    )
+                }
+            }
+        }
+    }
+}
