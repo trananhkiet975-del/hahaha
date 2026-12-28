@@ -84,16 +84,14 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // 1. Đảm bảo FirebaseApp luôn được khởi tạo trước khi gọi AppCheck hoặc Auth
-        val initError: String? = try {
+        // Khởi tạo Firebase an toàn, không làm sập app nếu chưa có google-services.json
+        runCatching {
             if (FirebaseApp.getApps(this).isEmpty()) {
                 FirebaseApp.initializeApp(this)
             }
             configureAppCheck(this, intent)
-            null
-        } catch (t: Throwable) {
-            Log.e("MainActivity", "Lỗi khởi tạo Firebase / AppCheck", t)
-            "Lỗi khởi tạo Firebase: ${t.message ?: t.javaClass.simpleName}"
+        }.onFailure { t ->
+            Log.w("MainActivity", "Chạy ở chế độ Offline do chưa cấu hình Firebase: ${t.message}")
         }
 
         enableEdgeToEdge()
@@ -101,14 +99,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             PlayForgeTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    if (initError != null) {
-                        StartupErrorScreen(
-                            message = initError,
-                            onRetry = { recreate() }
-                        )
-                    } else {
-                        AppContent()
-                    }
+                    AppContent()
                 }
             }
         }
@@ -121,10 +112,11 @@ private fun AppContent() {
         runCatching { Firebase.auth }.getOrNull()
     }
 
+    // Tự động chuyển sang chế độ Offline nếu chưa có google-services.json
     if (authInstance == null) {
-        StartupErrorScreen(
-            message = "Không thể kết nối FirebaseAuth. Kiểm tra lại file google-services.json.",
-            onRetry = {}
+        AuthenticatedShell(
+            currentUserId = "offline_local_user",
+            userEmail = "offline@playforge.local",
         )
         return
     }
@@ -160,195 +152,9 @@ private fun AuthenticatedShell(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
-    // 2. Khởi tạo Firestore an toàn (fallback về default nếu firestore_database_id rỗng hoặc lỗi)
-    val mainViewModel: MainViewModel = viewModel(
-        key = currentUserId,
-        factory = viewModelFactory {
-            initializer {
-                val app = checkNotNull(this[APPLICATION_KEY]) {
-                    "APPLICATION_KEY missing from CreationExtras"
-                }
-                val databaseId = runCatching {
-                    app.getString(R.string.firestore_database_id).trim()
-                }.getOrDefault("")
+    var viewModelError by remember { mutableStateOf<String?>(null) }
 
-                val db = try {
-                    if (databaseId.isNotEmpty() && databaseId != "(default)") {
-                        FirebaseFirestore.getInstance(databaseId)
-                    } else {
-                        FirebaseFirestore.getInstance()
-                    }
-                } catch (e: Exception) {
-                    Log.w("MainActivity", "Fallback sang Firestore mặc định do lỗi databaseId: $databaseId", e)
-                    FirebaseFirestore.getInstance()
-                }
-
-                MainViewModel.create(app, db, currentUserId)
-            }
-        },
-    )
-
-    val currentTab by mainViewModel.currentTab.collectAsStateWithLifecycle()
-    val blueprintsState by mainViewModel.blueprintsState.collectAsStateWithLifecycle()
-    val pipelineState by mainViewModel.pipelineState.collectAsStateWithLifecycle()
-    val activeBlueprint by mainViewModel.activeBlueprint.collectAsStateWithLifecycle()
-    val statusBanner by mainViewModel.statusBanner.collectAsStateWithLifecycle()
-    val isSaving by mainViewModel.isSaving.collectAsStateWithLifecycle()
-
-    val snackbarHostState = remember { SnackbarHostState() }
-    LaunchedEffect(statusBanner) {
-        val msg = statusBanner ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(msg)
-        mainViewModel.clearBanner()
-    }
-
-    BackHandler(enabled = currentTab != AppTab.AUTOPLAY) {
-        mainViewModel.selectTab(AppTab.AUTOPLAY)
-    }
-
-    val navItems = remember {
-        listOf(
-            Triple(AppTab.AUTOPLAY, Icons.Filled.AutoMode, Icons.Outlined.AutoMode),
-            Triple(AppTab.COACH, Icons.Filled.SportsSoccer, Icons.Outlined.SportsSoccer),
-            Triple(AppTab.PIPELINE, Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary),
-            Triple(AppTab.SANDBOX, Icons.Filled.BugReport, Icons.Outlined.BugReport),
-            Triple(AppTab.STUDIO, Icons.Filled.Home, Icons.Outlined.Home),
-        )
-    }
-
-    // 3. Thay BoxWithConstraints bằng LocalConfiguration để tránh lỗi đo layout khi vừa mở app
-    val configuration = LocalConfiguration.current
-    val useRail = configuration.screenWidthDp >= 700
-
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        contentWindowInsets = WindowInsets.safeDrawing,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        bottomBar = {
-            if (!useRail) {
-                NavigationBar(containerColor = SurfaceSlate) {
-                    navItems.forEach { (tab, filled, outlined) ->
-                        val selected = currentTab == tab
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = { mainViewModel.selectTab(tab) },
-                            icon = {
-                                Icon(
-                                    imageVector = if (selected) filled else outlined,
-                                    contentDescription = tab.labelVi,
-                                )
-                            },
-                            label = { Text(tab.labelVi, maxLines = 1) },
-                            modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}"),
-                        )
-                    }
-                }
-            }
-        },
-    ) { innerPadding ->
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-        ) {
-            if (useRail) {
-                NavigationRail(
-                    containerColor = SurfaceSlate,
-                    modifier = Modifier.fillMaxHeight(),
-                ) {
-                    navItems.forEach { (tab, filled, outlined) ->
-                        val selected = currentTab == tab
-                        NavigationRailItem(
-                            selected = selected,
-                            onClick = { mainViewModel.selectTab(tab) },
-                            icon = {
-                                Icon(
-                                    imageVector = if (selected) filled else outlined,
-                                    contentDescription = tab.labelVi,
-                                )
-                            },
-                            label = { Text(tab.labelVi, maxLines = 1) },
-                            modifier = Modifier.testTag("rail_tab_${tab.name.lowercase()}"),
-                        )
-                    }
-                }
-            }
-
-            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                when (currentTab) {
-                    AppTab.AUTOPLAY -> AutoPlayScreen(
-                        onOpenCoach = { mainViewModel.selectTab(AppTab.COACH) },
-                    )
-                    AppTab.COACH -> FootballCoachScreen(
-                        onLoadPresetToSandbox = { preset -> mainViewModel.openInSandbox(preset) },
-                        onAnalyzeFootballVideo = { mainViewModel.selectTab(AppTab.PIPELINE) },
-                        onApplyToAutoPlay = { situation, solution ->
-                            AutoPlayController.applyShotSolution(context, situation, solution)
-                            mainViewModel.selectTab(AppTab.AUTOPLAY)
-                        },
-                        onSync3DToAutoPlay = { powerPct, curvePct, label ->
-                            AutoPlayController.updateConfig(context) { cfg ->
-                                cfg.copy(powerPercent = powerPct, curvePercent = curvePct, enableSpinSwipe = true)
-                            }
-                            AutoPlayController.recordLog("Đồng bộ từ Lab 3D", "$label • Lực $powerPct% • Xoáy $curvePct%", false)
-                            mainViewModel.selectTab(AppTab.AUTOPLAY)
-                        },
-                    )
-                    AppTab.STUDIO -> StudioScreen(
-                        blueprintsState = blueprintsState,
-                        userEmail = userEmail,
-                        onCreateFromVideo = { mainViewModel.selectTab(AppTab.PIPELINE) },
-                        onOpenBlueprint = { mainViewModel.openInSandbox(it) },
-                        onDeleteBlueprint = { mainViewModel.deleteBlueprint(it) },
-                        onSignOut = { signOutUser(credentialManager, scope) },
-                    )
-                    AppTab.PIPELINE -> VideoPipelineScreen(
-                        state = pipelineState,
-                        onVideoPicked = { mainViewModel.onVideoSelected(it) },
-                        onPromptChange = { mainViewModel.updateUserPrompt(it) },
-                        onStartAnalysis = { mainViewModel.runVideoPipeline(openSandboxWhenReady = false) },
-                        onOpenGeneratedInSandbox = { mainViewModel.openInSandbox(it) },
-                        onReset = { mainViewModel.resetPipeline() },
-                    )
-                    AppTab.SANDBOX -> SandboxScreen(
-                        blueprint = activeBlueprint,
-                        isSaving = isSaving,
-                        onBlueprintChange = { mainViewModel.updateActiveBlueprintLive(it) },
-                        onSaveTuning = { mainViewModel.saveActiveBlueprintTuning() },
-                        onResetToOriginal = { mainViewModel.resetActiveBlueprintToOriginal() },
-                        onRunEnded = { id, score, mode -> mainViewModel.reportRunScore(id, score, mode) },
-                        onGoToPipeline = { mainViewModel.selectTab(AppTab.PIPELINE) },
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun StartupErrorScreen(
-    message: String,
-    onRetry: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            text = "Không thể khởi động ứng dụng",
-            style = MaterialTheme.typography.titleLarge,
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        Spacer(modifier = Modifier.height(20.dp))
-        Button(onClick = onRetry) {
-            Text("Thử lại")
-        }
-    }
-}
+    val mainViewModel: MainViewModel? = remember(currentUserId) { null } ?: run {
+        if (viewModelError != null) return@run null
+        try {
+            viewModel(
