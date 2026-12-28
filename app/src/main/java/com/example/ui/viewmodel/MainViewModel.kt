@@ -15,6 +15,7 @@ import com.example.model.VideoMetadata
 import com.example.pipeline.ExtractedVideoBundle
 import com.example.pipeline.VideoFrameExtractor
 import com.example.pipeline.VideoPipelineAnalyzer
+import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -50,14 +52,14 @@ data class PipelineUiState(
 )
 
 class MainViewModel(
-    private val repository: BlueprintRepository,
+    private val repository: BlueprintRepository?,
     private val currentUserId: String,
     private val frameExtractor: VideoFrameExtractor,
     private val analyzer: VideoPipelineAnalyzer = VideoPipelineAnalyzer(),
 ) : ViewModel() {
 
     val blueprintsState: StateFlow<UiState<List<GameBlueprint>>> =
-        repository.observeBlueprints(currentUserId)
+        (repository?.observeBlueprints(currentUserId) ?: flowOf(emptyList()))
             .map<List<GameBlueprint>, UiState<List<GameBlueprint>>> { UiState.Success(it) }
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
@@ -71,7 +73,7 @@ class MainViewModel(
             .stateIn(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(5_000L),
-                initialValue = UiState.Loading,
+                initialValue = if (repository == null) UiState.Success(emptyList()) else UiState.Loading,
             )
 
     private val _currentTab = MutableStateFlow(AppTab.AUTOPLAY)
@@ -177,10 +179,14 @@ class MainViewModel(
                     },
                 )
 
-                val savedResult = repository.createBlueprint(result.blueprint)
-                val persisted = savedResult.getOrElse { err ->
-                    Log.w(TAG, "Saving generated blueprint failed", err)
-                    _statusBanner.value = "Đã tạo game nhưng chưa lưu lên đám mây: ${err.localizedMessage}"
+                val persisted = if (repository != null) {
+                    repository.createBlueprint(result.blueprint).getOrElse { err ->
+                        Log.w(TAG, "Saving generated blueprint failed", err)
+                        _statusBanner.value = "Đã tạo game nhưng chưa lưu lên đám mây: ${err.localizedMessage}"
+                        result.blueprint
+                    }
+                } else {
+                    _statusBanner.value = "Đã tạo quy tắc mới (chế độ Offline)."
                     result.blueprint
                 }
 
@@ -237,13 +243,19 @@ class MainViewModel(
 
     fun saveActiveBlueprintTuning() {
         val current = _activeBlueprint.value ?: return
+        val repo = repository
+        if (repo == null) {
+            _originalBlueprint.value = current
+            _statusBanner.value = "Đã áp dụng thông số tạm thời (chế độ Offline)."
+            return
+        }
         if (current.id.isBlank()) {
             createBlueprintCopy(current)
             return
         }
         viewModelScope.launch {
             _isSaving.value = true
-            val result = repository.updateBlueprintTuning(current)
+            val result = repo.updateBlueprintTuning(current)
             _isSaving.value = false
             result.onSuccess {
                 _originalBlueprint.value = current
@@ -255,9 +267,10 @@ class MainViewModel(
     }
 
     private fun createBlueprintCopy(blueprint: GameBlueprint) {
+        val repo = repository ?: return
         viewModelScope.launch {
             _isSaving.value = true
-            val result = repository.createBlueprint(blueprint)
+            val result = repo.createBlueprint(blueprint)
             _isSaving.value = false
             result.onSuccess { saved ->
                 _activeBlueprint.value = saved
@@ -274,16 +287,21 @@ class MainViewModel(
         if (active != null && active.id == blueprintId && score > active.bestScore) {
             _activeBlueprint.value = active.copy(bestScore = score, lastTestMode = mode.name)
         }
+        val repo = repository ?: return
         if (blueprintId.isBlank()) return
         viewModelScope.launch {
             val currentBest = maxOf(score, active?.bestScore ?: 0L)
-            repository.updateBestScore(blueprintId, currentBest, mode.name)
+            repo.updateBestScore(blueprintId, currentBest, mode.name)
         }
     }
 
     fun deleteBlueprint(blueprint: GameBlueprint) {
+        val repo = repository ?: run {
+            _statusBanner.value = "Chế độ Offline không hỗ trợ xóa đám mây."
+            return
+        }
         viewModelScope.launch {
-            val res = repository.deleteBlueprint(blueprint.id)
+            val res = repo.deleteBlueprint(blueprint.id)
             res.onSuccess {
                 if (_activeBlueprint.value?.id == blueprint.id) {
                     _activeBlueprint.value = null
@@ -304,10 +322,10 @@ class MainViewModel(
     companion object {
         private const val TAG = "MainViewModel"
 
-        fun create(context: Context, db: com.google.firebase.firestore.FirebaseFirestore, userId: String): MainViewModel {
+        fun create(context: Context, db: FirebaseFirestore?, userId: String): MainViewModel {
             val appCtx = context.applicationContext
             return MainViewModel(
-                repository = BlueprintRepository(db),
+                repository = db?.let { BlueprintRepository(it) },
                 currentUserId = userId,
                 frameExtractor = VideoFrameExtractor(appCtx),
                 analyzer = VideoPipelineAnalyzer(),
