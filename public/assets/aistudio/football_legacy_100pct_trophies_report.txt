@@ -1,0 +1,129 @@
+================================================================
+BÁO CÁO PHÂN TÍCH DỮ LIỆU FOOTBALL LEGACY (pack_mundo_completo-v65)
+================================================================
+
+1. TỔNG QUAN QUY MÔ DỮ LIỆU THỰC TẾ
+- Tên gói dữ liệu: Catalogo completo (format 1.0)
+- Tổng số CLB: 2866
+- Tổng số quốc gia / giải đấu (ligas): 157
+- Tổng số giải đấu & cúp (competiciones): 114
+  + Giải quốc tế / Thế giới: 6
+  + Cúp châu lục / Liên lục địa: 16
+  + Giải VĐQG / phân loại gốc: 3
+  + Cúp Quốc gia (copa_*): 49
+  + Siêu cúp Quốc gia (supercopa_*): 30
+  + Cúp Liên đoàn (copaliga_*): 10
+- Đội tuyển quốc gia (selecciones): 37
+- Sân vận động (estadios): 1969
+- Huấn luyện viên: 1711 tại CLB + 51 tự do
+- Cầu thủ tổng cộng: 71594 (cầu thủ thật/chi tiết: 49351)
+- Huyền thoại (leyendas): 25
+
+2. CÁC CHẾ ĐỘ & HỆ THỐNG GIẢI ĐẤU CHÍNH
+- Giải quốc tế & thế giới: clasif (clasif), MUNDIAL (mundial), MUNDIAL DE CLUBES (mundialito), recopa (recopa), intercontinental (intercontinental), olimpicos (olimpicos)
+- Cúp châu lục: CHAMPIONS (champions), CONFERENCE (conference), EUROPA LEAGUE (europa), CONMEBOL LIBERTADORES (libertadores), CONMEBOL SUDAMERICANA (sudamericana), concacaf (concacaf), oriente (oriente), sol (sol), atlas (atlas), baobab (baobab), supereuropa (supereuropa), superafrica (superafrica), cont_afc (cont_afc), cont_caf (cont_caf), cont_concacaf (cont_concacaf), coral (coral)
+- Cúp quốc nội tiêu biểu: DFB-Pokal (copa_de), Franz Beckenbauer Supercup (supercopa_de), King's Cup (copa_sa), Saudi Super Cup (supercopa_sa), Copa Argentina (copa_ar), Supercopa Argentina (supercopa_ar), Copa do Brasil (copa_br), Supercopa do Brasil (supercopa_br), Copa del Rey (copa_es), Supercopa de España (supercopa_es), Coupe de France (copa_fr), Trophée des Champions (supercopa_fr), FA Cup (copa_en), EFL Cup (copaliga_en), FA Community Shield (supercopa_en), Coppa Italia (copa_it), Supercoppa Italiana (supercopa_it), KNVB Beker (copa_nl), Johan Cruijff Schaal (supercopa_nl), Taça de Portugal (copa_pt), Supertaça Cândido de Oliveira (supercopa_pt)
+- Ghi nhận danh hiệu gốc (trofeos): liga (262 lần), copa (203 lần), segunda (107 lần), champions (35 lần), europa (18 lần), clubes (15 lần)
+
+3. TOÀN BỘ DANH HIỆU (TẬP THỂ & CÁ NHÂN) TRONG LỘ TRÌNH CHINH PHỤC
+A. Danh hiệu Tập thể (CLB):
+  - Vô địch Quốc gia (liga)
+  - Cúp Quốc gia (copa / copa_*)
+  - Cúp Liên đoàn (copaliga_* - nếu giải đấu có)
+  - Siêu cúp Quốc gia (supercopa_*)
+  - Cúp C1 Châu Âu / Champions League (champions), Libertadores, CONCACAF, AFC, CAF, Coral
+  - Cúp C2 Europa League (europa) / Sudamericana / Sol / Baobab
+  - Cúp C3 Conference League (conference)
+  - Siêu cúp Châu Âu / Châu Phi / Recopa (supereuropa, superafrica, recopa)
+  - Cúp Liên lục địa / FIFA Club World Cup (intercontinental, mundialito)
+B. Danh hiệu Tập thể (Đội tuyển Quốc gia):
+  - Vô địch Thế giới / World Cup (mundial)
+  - Vô địch Lục địa (cont_afc, cont_caf, cont_concacaf / Euro / Copa America)
+  - Huy chương Vàng Olympic (olimpicos)
+  - Vòng loại Quốc tế (clasif)
+C. Danh hiệu Cá nhân lớn (mục tiêu sự nghiệp Football Legacy):
+  - Quả Bóng Vàng (Ballon d'Or)
+  - Vua Phá Lưới Giải VĐQG & Cúp Châu lục (Golden Boot)
+  - Cầu thủ Xuất sắc nhất Mùa / Giải đấu (MVP / Best Player)
+  - Vua Kiến tạo & Đội hình Tiêu biểu của năm
+  - Cầu thủ Trẻ Xuất sắc nhất (Golden Boy)
+  - Kỷ lục bàn thắng / kiến tạo / số trận CLB & ĐTQG đến tuổi ~40
+
+4. TOP 20 CLB MẠNH NHẤT (THEO OVR TRUNG BÌNH 11 CẦU THỦ CAO NHẤT)
+   1. Real Madrid (RMA) — OVR Top 11: 86.9 (quân số 26)
+   2. Bayern (BAY) — OVR Top 11: 86.7 (quân số 26)
+   3. Paris Saint-Germain (PSG) — OVR Top 11: 86.7 (quân số 25)
+   4. Barcelona (BAR) — OVR Top 11: 85.7 (quân số 25)
+   5. Liverpool (LIV) — OVR Top 11: 85.7 (quân số 28)
+   6. Manchester City (MCI) — OVR Top 11: 85.7 (quân số 25)
+   7. Arsenal (ARS) — OVR Top 11: 85.0 (quân số 25)
+   8. Atlético (ATM) — OVR Top 11: 85.0 (quân số 25)
+   9. Inter (INT) — OVR Top 11: 84.9 (quân số 24)
+  10. Chelsea (CHE) — OVR Top 11: 84.4 (quân số 26)
+  11. Manchester Utd (MUN) — OVR Top 11: 84.0 (quân số 26)
+  12. Tottenham (TOT) — OVR Top 11: 83.8 (quân số 29)
+  13. Juventus (JUV) — OVR Top 11: 83.0 (quân số 29)
+  14. Como (COM) — OVR Top 11: 82.6 (quân số 28)
+  15. Napoli (NAP) — OVR Top 11: 82.5 (quân số 29)
+  16. Newcastle (NEW) — OVR Top 11: 82.3 (quân số 23)
+  17. Leverkusen (LEV) — OVR Top 11: 82.2 (quân số 25)
+  18. Dortmund (DOR) — OVR Top 11: 82.1 (quân số 27)
+  19. Brighton (BHI) — OVR Top 11: 81.9 (quân số 27)
+  20. Crystal Palace (CRY) — OVR Top 11: 81.9 (quân số 28)
+
+5. TOP 25 CẦU THỦ CHỈ SỐ CAO NHẤT (DỮ LIỆU GỐC)
+   1. Harry Kane (DC, 33t, Bayern) — OVR: 94.4 | Sút:99 Ngắm:99 Xoáy:95 Pen:97
+   2. Christoph Baumgartner (MCD, 27t, Leipzig) — OVR: 93.2 | Sút:93 Ngắm:99 Xoáy:97 Pen:99
+   3. Kylian Mbappé (DC, 27t, Real Madrid) — OVR: 92.1 | Sút:98 Ngắm:98 Xoáy:93 Pen:98
+   4. Erling Haaland (DC, 26t, Manchester City) — OVR: 92.1 | Sút:98 Ngắm:96 Xoáy:88 Pen:99
+   5. Bradley Barcola (DC, 23t, Liverpool) — OVR: 91.3 | Sút:89 Ngắm:95 Xoáy:93 Pen:98
+   6. Vinícius Júnior (EI, 26t, Real Madrid) — OVR: 91.1 | Sút:93 Ngắm:95 Xoáy:97 Pen:95
+   7. Nico Paz (CAM, 21t, Como) — OVR: 90.9 | Sút:90 Ngắm:88 Xoáy:99 Pen:98
+   8. Ousmane Dembélé (DC, 29t, Paris Saint-Germain) — OVR: 90.8 | Sút:97 Ngắm:96 Xoáy:86 Pen:96
+   9. Ismael Saibari (DC, 25t, Bayern) — OVR: 90.4 | Sút:94 Ngắm:94 Xoáy:90 Pen:95
+  10. Julián Alvarez (DC, 26t, Atlético) — OVR: 90.4 | Sút:88 Ngắm:93 Xoáy:90 Pen:93
+  11. Khvicha Kvaratskhelia (EI, 25t, Paris Saint-Germain) — OVR: 90.2 | Sút:91 Ngắm:96 Xoáy:95 Pen:93
+  12. Jude Bellingham (CAM, 23t, Real Madrid) — OVR: 90.0 | Sút:91 Ngắm:97 Xoáy:95 Pen:97
+  13. Victor Osimhen (DC, 27t, Galatasaray) — OVR: 89.8 | Sút:95 Ngắm:93 Xoáy:92 Pen:93
+  14. Alexander Isak (DC, 26t, Liverpool) — OVR: 89.7 | Sút:95 Ngắm:93 Xoáy:83 Pen:93
+  15. João Pedro (DC, 24t, Chelsea) — OVR: 89.4 | Sút:96 Ngắm:94 Xoáy:87 Pen:88
+  16. Marcus Thuram (DC, 29t, Inter) — OVR: 89.4 | Sút:90 Ngắm:96 Xoáy:94 Pen:90
+  17. Lautaro Martínez (DC, 29t, Inter) — OVR: 89.3 | Sút:97 Ngắm:95 Xoáy:85 Pen:95
+  18. Ricardo Horta (DC, 31t, Braga) — OVR: 89.3 | Sút:85 Ngắm:87 Xoáy:95 Pen:87
+  19. Rafael Leão (DC, 27t, Galatasaray) — OVR: 89.2 | Sút:86 Ngắm:88 Xoáy:96 Pen:88
+  20. Michael Olise (MD, 24t, Bayern) — OVR: 89.1 | Sút:94 Ngắm:97 Xoáy:96 Pen:98
+  21. Dominik Szoboszlai (CAM, 25t, Liverpool) — OVR: 89.0 | Sút:89 Ngắm:91 Xoáy:93 Pen:91
+  22. Alexander Sørloth (DC, 30t, Atlético) — OVR: 89.0 | Sút:89 Ngắm:83 Xoáy:81 Pen:79
+  23. Declan Rice (MCD, 27t, Arsenal) — OVR: 88.8 | Sút:89 Ngắm:91 Xoáy:93 Pen:91
+  24. Luis Díaz (MI, 29t, Bayern) — OVR: 88.8 | Sút:88 Ngắm:91 Xoáy:92 Pen:90
+  25. Hugo Ekitike (DC, 24t, Liverpool) — OVR: 88.7 | Sút:91 Ngắm:91 Xoáy:91 Pen:90
+
+6. TOP 10 HLV GIÀU THÀNH TÍCH NHẤT
+   1. Pep Guardiola (Manchester City) — Tổng 31 danh hiệu: {'champions': 3, 'clubes': 4, 'copa': 12, 'liga': 12}
+   2. José Mourinho (Real Madrid) — Tổng 17 danh hiệu: {'champions': 1, 'copa': 5, 'europa': 2, 'liga': 9}
+   3. Ramón Díaz (Internacional) — Tổng 13 danh hiệu: {'champions': 1, 'copa': 2, 'liga': 10}
+   4. Víctor Manuel Vucetich (Tigres) — Tổng 12 danh hiệu: {'champions': 3, 'copa': 3, 'liga': 4, 'segunda': 2}
+   5. Laurent Blanc (Al-Ittihad) — Tổng 12 danh hiệu: {'liga': 5, 'copa': 7}
+   6. Fatih Terim (Al-Shabab) — Tổng 12 danh hiệu: {'copa': 3, 'europa': 1, 'liga': 8}
+   7. Stanimir Stoilov (Göztepe) — Tổng 11 danh hiệu: {'copa': 5, 'liga': 6}
+   8. Gustavo Quinteros (Independiente) — Tổng 11 danh hiệu: {'copa': 2, 'liga': 9}
+   9. Hussein Ammouta (Al Ahly) — Tổng 9 danh hiệu: {'champions': 1, 'copa': 4, 'europa': 1, 'liga': 2, 'segunda': 1}
+  10. Antonio Mohamed (Toluca) — Tổng 9 danh hiệu: {'champions': 1, 'copa': 2, 'europa': 1, 'liga': 5}
+
+7. DANH SÁCH 25 HUYỀN THOẠI (LEYENDAS)
+  Maradona, Cruyff, Beckenbauer, Zidane, Ronaldo, Ronaldinho, Iniesta, Xavi, Casillas, Raúl, Di Stéfano, Del Piero, Pelé, Puskás, Buffon, Totti, Baggio, Gerrard, Lampard, Rooney, Henry, Kaká, Maldini, Zlatan, Luis Suárez
+
+8. DANH SÁCH 37 ĐỘI TUYỂN QUỐC GIA (SELECCIONES)
+  Alemania, Arabia Saudí, Argentina, Austria, Brasil, Bélgica, Chequia, Chile, Colombia, Corea del Sur, Croacia, Dinamarca, Egipto, Escocia, España, Estados Unidos, Francia, Gales, Grecia, Hungría, Inglaterra, Irlanda, Italia, Japón, México, Noruega, Países Bajos, Perú, Polonia, Portugal, Rusia, Serbia, Suecia, Suiza, Turquía, Ucrania, Uruguay
+
+================================================================
+9. LỘ TRÌNH TỰ ĐỘNG TỐI ƯU CHINH PHỤC 100% DANH HIỆU TẠI CLB & ĐTQG
+================================================================
+- Giai đoạn 1 (Tuổi 16-20 • Đột phá): Ưu tiên đá chính (cho mượn nếu dự bị), tập đúng bài sở trường khi Energy >= 65%, giữ Health >= 75%. Mục tiêu: Golden Boy + Cúp Quốc nội đầu tiên.
+- Giai đoạn 2 (Tuổi 21-25 • Cú ăn ba Quốc nội): Dùng bot Tự động dứt điểm Tổng hợp (ưu tiên góc chữ A 3D cho sút phạt/penalty) để gánh điểm xG trong các trận quyết định League + Cúp QG + Siêu cúp. Duy trì 5 quan hệ >= 65% để đá chính 100% trận.
+- Giai đoạn 3 (Tuổi 26-31 • Đỉnh cao Châu lục & Quả Bóng Vàng): Còn <=1 năm hợp đồng & Form >= 72% -> đàm phán sang top CLB hàng đầu châu Âu để gom Champions League + Siêu cúp Châu Âu + Club World Cup (mundialito) + Intercontinental.
+- Giai đoạn 4 (Tuổi 32-40 • Hoàn tất Bộ sưu tập & ĐTQG): Tự động nghỉ khi Energy < 40% hoặc Health < 60% để giữ đỉnh cao, tranh World Cup (mundial), Cúp Lục địa & Olympic, phá mọi kỷ lục cá nhân trước khi giải nghệ.
+- Quy tắc xoay tua tự động của Chế độ Săn Danh Hiệu (TROPHY_HUNTER):
+  + Trận thường gặp đội yếu: Tăng tốc SIMULATION, giữ Energy >= 50%.
+  + Trận Chung kết / Knock-out / Derby: Bật full 2-step Shot + Spin (lực 82-92%, ngắm góc thoáng HSV) tối ưu xG.
+  + Đời sống: Trả lời khiêm tốn + tôn trọng HLV, mua nhà/thú cưng khi Morale < 65%, khóa chi tiêu xa xỉ/cờ bạc.

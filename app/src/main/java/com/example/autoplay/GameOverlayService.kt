@@ -56,6 +56,7 @@ class GameOverlayService : Service() {
     private var ballDotParams: WindowManager.LayoutParams? = null
     private var targetDot: TextView? = null
     private var targetDotParams: WindowManager.LayoutParams? = null
+    private var lastNotificationStatus: String = ""
 
     override fun onCreate() {
         super.onCreate()
@@ -157,10 +158,11 @@ class GameOverlayService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+        val trophyTag = if (state.config.trophyHunterEnabled) " • 🏆 Săn cúp" else ""
         val status = if (state.isAutoPlaying) {
-            "Đang tự chơi • ${state.config.situation.labelVi} (${state.actionsExecuted} lượt)"
+            "Đang tự chơi • ${state.config.situation.labelVi}$trophyTag (${state.actionsExecuted} lượt)"
         } else {
-            "Đang chờ • ${state.lastActionLabel}"
+            "Đang chờ$trophyTag • ${state.lastActionLabel}"
         }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_media_play)
@@ -178,6 +180,9 @@ class GameOverlayService : Service() {
     }
 
     private fun updateNotification(state: AutoPlayRuntimeState) {
+        val statusKey = "${state.isAutoPlaying}|${state.config.situation.name}|${state.config.trophyHunterEnabled}|${state.actionsExecuted}|${state.lastActionLabel}"
+        if (statusKey == lastNotificationStatus) return
+        lastNotificationStatus = statusKey
         val nm = getSystemService(NotificationManager::class.java)
         nm.notify(NOTIFICATION_ID, buildNotification(state))
     }
@@ -244,7 +249,7 @@ class GameOverlayService : Service() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             gravity = Gravity.CENTER
             minimumWidth = dp(48)
-            minimumHeight = dp(36)
+            minimumHeight = dp(48)
             setOnClickListener { toggleExpanded() }
         }
         header.addView(title)
@@ -373,12 +378,38 @@ class GameOverlayService : Service() {
         } else {
             "▶ ${state.actionsExecuted}"
         }
+        val trophyPrefix = if (state.config.trophyHunterEnabled) "🏆 " else ""
+        val healthyPrefix = if (state.config.healthyLifestyleOnly) "🌿 " else ""
+        val topStatTag = if (state.config.autoStatUpgradeEnabled) {
+            val topAttr = StatUpgradeEngine.computeRankedPriorities(
+                mode = state.config.statUpgradeMode,
+                customOrder = state.config.customStatPriorityOrder,
+                position = state.lifeProfile.position,
+                age = state.lifeProfile.age,
+                trophyHunterEnabled = state.config.trophyHunterEnabled,
+                healthyLifestyleOnly = state.config.healthyLifestyleOnly,
+            ).firstOrNull()
+            topAttr?.let { " • ${state.lifeProfile.position.code}:⬆${it.shortCode}" } ?: ""
+        } else {
+            ""
+        }
+        val entityTag = if (state.config.autoEntityVision && state.visionMetrics.entities.anyDetected) {
+            "\n${state.visionMetrics.entities.detectedSummaryVi}"
+        } else {
+            ""
+        }
+        val comboTag = state.lastComboPlan?.let { " • ${it.action.shortBadge}(${it.distanceMeters}m)" } ?: ""
+        val balanceTag = if (state.config.balancePassShootEnabled) {
+            val bal = state.matchBalance
+            if (bal.needsPassToProtectLockerRoom) " • ⚠C:${bal.passPercent}%" else " • 🤝C:${bal.passPercent}%"
+        } else {
+            ""
+        }
         statusText?.text = when {
             !state.isAccessibilityConnected -> "Chưa bật Dịch vụ Trợ năng!"
-            state.isThinkingAi -> "🧠 Gemini AI đang suy luận..."
-            state.lastDecision != null -> "[${state.visionMetrics.state.labelVi}]\n${state.lastDecision.chosenLabel}: ${state.lastDecision.reasonVi}"
-            state.config.mode == AutoPlayMode.VISION_HSV_BOT -> "[${state.visionMetrics.state.labelVi}]\n${state.lastActionLabel} • ${state.actionsExecuted} lượt"
-            else -> "${state.lastActionLabel} • ${state.actionsExecuted} lượt"
+            state.lastDecision != null -> "$trophyPrefix$healthyPrefix[${state.visionMetrics.state.labelVi}]$comboTag$topStatTag$balanceTag$entityTag\n${state.lastDecision.chosenLabel}"
+            state.config.mode == AutoPlayMode.VISION_HSV_BOT -> "$trophyPrefix$healthyPrefix[${state.visionMetrics.state.labelVi}]$comboTag$topStatTag$balanceTag$entityTag\n${state.lastActionLabel} • ${state.actionsExecuted} lượt"
+            else -> "$trophyPrefix$healthyPrefix${state.lastActionLabel}$topStatTag$balanceTag • ${state.actionsExecuted} lượt"
         }
         togglePlayBtn?.apply {
             if (state.isAutoPlaying) {
@@ -521,7 +552,7 @@ class GameOverlayService : Service() {
             setTextColor(Color.parseColor(fgHex))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.DEFAULT_BOLD
-            minimumHeight = dp(44)
+            minimumHeight = dp(48)
             setPadding(dp(10), dp(10), dp(10), dp(10))
             background = roundedBg(Color.parseColor(bgHex), Color.parseColor("#334155"), 12f, 1f)
         }

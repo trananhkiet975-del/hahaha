@@ -2,6 +2,7 @@ package com.example.autoplay
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
@@ -40,7 +41,9 @@ class GameAccessibilityService : AccessibilityService() {
     private var shotStepIndex = 0
     private var lastCornerWasRight: Boolean? = null
     private var lastSimSpeedTapMs = 0L
-    private var lastGeminiCallMs = 0L
+    private var targetPackage: String? = null
+    private var lastStableState: LegacyGameState? = null
+    private var sameStateCount = 0
     @Volatile private var stepInFlight = false
 
     override fun onServiceConnected() {
@@ -86,6 +89,9 @@ class GameAccessibilityService : AccessibilityService() {
 
     private fun startAutoLoop() {
         stopAutoLoop()
+        targetPackage = null
+        lastStableState = null
+        sameStateCount = 0
         loopJob = serviceScope.launch {
             while (isActive && AutoPlayController.state.value.isAutoPlaying) {
                 val nextDelayMs = runSingleAutonomousStep(allowOwnAppSkip = true)
@@ -97,6 +103,9 @@ class GameAccessibilityService : AccessibilityService() {
     private fun stopAutoLoop() {
         loopJob?.cancel()
         loopJob = null
+        targetPackage = null
+        lastStableState = null
+        sameStateCount = 0
     }
 
     fun performSingleStepManual() {
@@ -119,6 +128,19 @@ class GameAccessibilityService : AccessibilityService() {
             }
             if (allowOwnAppSkip && activePkg == "com.android.systemui") {
                 return 600L
+            }
+            if (allowOwnAppSkip && !activePkg.isNullOrBlank() && isLauncherPackage(activePkg)) {
+                return 800L
+            }
+            if (allowOwnAppSkip && !activePkg.isNullOrBlank()) {
+                val locked = targetPackage
+                if (locked == null) {
+                    targetPackage = activePkg
+                    AutoPlayController.recordLog("Khóa ứng dụng mục tiêu", "Chỉ thao tác trên: $activePkg", false)
+                } else if (activePkg != locked) {
+                    AutoPlayController.recordLog("Tạm chờ quay lại game", "Đang ở $activePkg (mục tiêu: $locked)", false)
+                    return 900L
+                }
             }
 
             val cfg = snapshot.config
@@ -163,6 +185,18 @@ class GameAccessibilityService : AccessibilityService() {
             return max(950L, cfg.intervalMs)
         }
         AutoPlayController.updateVisionMetrics(metrics)
+
+        // Debounce unstable/transition frames to prevent accidental misclicks
+        if (metrics.state == lastStableState) {
+            sameStateCount++
+        } else {
+            lastStableState = metrics.state
+            sameStateCount = 1
+        }
+        val requiredStableFrames = if (metrics.state == LegacyGameState.UNKNOWN_TRANSITION) 3 else 2
+        if (sameStateCount < requiredStableFrames && AutoPlayController.state.value.isAutoPlaying) {
+            return 420L
+        }
 
         val (w, h) = getScreenSizePx()
         val jitterRef = cfg.jitterPxRef
@@ -267,35 +301,29 @@ class GameAccessibilityService : AccessibilityService() {
             .take(8)
         val labels = distinctOptions.map { it.first }
         val profile = AutoPlayController.state.value.lifeProfile
-
-        val now = System.currentTimeMillis()
-        var decision: BotDecision? = null
-
-        if (cfg.useGeminiReasoning && labels.size >= 2 && now - lastGeminiCallMs >= GEMINI_COOLDOWN_MS) {
-            lastGeminiCallMs = now
-            AutoPlayController.setThinkingAi(true)
-            decision = try {
-                GeminiTacticalAdvisor.chooseBestOption(
-                    options = labels,
-                    profile = profile,
-                    allowLuxurySpend = cfg.allowLuxurySpend,
-                )
-            } finally {
-                AutoPlayController.setThinkingAi(false)
-            }
-        }
-
-        if (decision == null) {
-            decision = AutonomousDecisionBrain.scoreOffPitchOptions(
-                optionLabels = labels,
-                profile = profile,
-                allowLuxurySpend = cfg.allowLuxurySpend,
-            )
-        }
-        val chosen = decision ?: return false
+        val rankedPriorities = StatUpgradeEngine.computeRankedPriorities(
+            mode = cfg.statUpgradeMode,
+            customOrder = cfg.customStatPriorityOrder,
+            position = profile.position,
+            age = profile.age,
+            trophyHunterEnabled = cfg.trophyHunterEnabled,
+            healthyLifestyleOnly = cfg.healthyLifestyleOnly,
+        )
+        val analysis = AutonomousDecisionBrain.analyzeAllOptions(
+            optionLabels = labels,
+            profile = profile,
+            allowLuxurySpend = cfg.allowLuxurySpend,
+            trophyHunterMode = cfg.trophyHunterEnabled,
+            targetClubName = cfg.targetClubName,
+            prioritizeTop1Club = cfg.prioritizeTop1Club,
+            healthyLifestyleOnly = cfg.healthyLifestyleOnly,
+            autoStatUpgradeEnabled = cfg.autoStatUpgradeEnabled,
+            rankedStatPriorities = rankedPriorities,
+        )
+        val chosen = analysis.botDecision ?: return false
         val targetNode = distinctOptions.getOrNull(chosen.chosenIndex)?.second ?: return false
 
-        AutoPlayController.recordDecision(chosen)
+        AutoPlayController.recordAnalysis(analysis)
         val bounds = Rect()
         targetNode.getBoundsInScreen(bounds)
         val clicked = targetNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
@@ -364,6 +392,89 @@ class GameAccessibilityService : AccessibilityService() {
         jitterRef: Int,
     ) {
         val profile = AutoPlayController.state.value.lifeProfile
+        val useEntityCombo = cfg.autoEntityVision && metrics.entities.anyDetected
+
+        if (useEntityCombo) {
+            val balance = AutoPlayController.state.value.matchBalance
+            val combo = FieldTacticalPlanner.planFromEntities(
+                entities = metrics.entities,
+                profile = profile,
+                config = cfg,
+                isYellowDribbleSignal = false,
+                lastCornerWasRight = lastCornerWasRight,
+                balance = balance,
+            )
+            AutoPlayController.recordComboPlan(combo)
+            lastCornerWasRight = combo.aimOffsetRefX > 0
+
+            AutoPlayController.recordDecision(
+                BotDecision(
+                    chosenIndex = if (combo.aimOffsetRefX > 0) 1 else 0,
+                    chosenLabel = "${combo.action.shortBadge} ${combo.cornerLabelVi} (${combo.distanceMeters}m • ${combo.powerPercent}%)",
+                    category = OptionCategory.CONTINUE_NEUTRAL,
+                    utilityScore = combo.spectacleScore,
+                    reasonVi = combo.reasonVi,
+                    source = DecisionSource.LOCAL_BRAIN,
+                ),
+            )
+
+            val startX = refX(360f, w)
+            val startY = cfg.ballOriginY.coerceIn(0.60f, 0.88f) * h
+            val endX = (startX + refX(combo.aimOffsetRefX.toFloat(), w)).coerceIn(16f, w - 16f)
+            val endY = (startY + refY(combo.pullDownRefY, h)).coerceIn(16f, h - 16f)
+
+            val ok1 = swipeLinearAsync(
+                startX = startX,
+                startY = startY,
+                endX = endX,
+                endY = endY,
+                durationMs = combo.swipeDurationMs,
+                label = "${combo.action.shortBadge} (~${combo.distanceMeters}m): ${combo.cornerLabelVi} • lực ${combo.powerPercent}%",
+                detail = "${metrics.entities.detectedSummaryVi} • ${combo.reasonVi}",
+            )
+            if (!ok1) return
+
+            if (combo.shouldPassInstead) {
+                AutoPlayController.recordMatchPass(combo.lockerRoomImpact.coerceAtLeast(1))
+            } else if (!combo.shouldDribbleFirst) {
+                AutoPlayController.recordMatchShot(combo.lockerRoomImpact)
+            }
+
+            delay(if (combo.shouldDribbleFirst || combo.shouldPassInstead) 480L else 580L)
+            if ((!AutoPlayController.state.value.isAutoPlaying && loopJob?.isActive == true) || !isOnTarget()) return
+
+            val ballCenterX = refX(360f, w)
+            val ballCenterY = refY(640f, h)
+
+            if (combo.needsSpinSwipe && !combo.shouldDribbleFirst && !combo.shouldPassInstead) {
+                val spinEndX = (ballCenterX + refX(combo.curveRefPx, w)).coerceIn(16f, w - 16f)
+                swipeLinearAsync(
+                    startX = ballCenterX,
+                    startY = ballCenterY,
+                    endX = spinEndX,
+                    endY = ballCenterY,
+                    durationMs = 145L,
+                    label = "${combo.action.shortBadge} (B2): Vuốt xoáy ${combo.distanceBand.labelVi}",
+                    detail = "Xoáy ${combo.spinPercent}% • Độ đẹp ${combo.spectacleScore}/99 • xG ${combo.xGPercent}%",
+                )
+            } else {
+                tapWithJitter(
+                    ballCenterX,
+                    ballCenterY,
+                    jitterRef,
+                    w,
+                    h,
+                    "${combo.action.shortBadge} (B2): Xác nhận giữa sân",
+                    when {
+                        combo.shouldPassInstead -> "Chuyền phối hợp giữ hòa khí phòng thay đồ"
+                        combo.shouldDribbleFirst -> "Mở góc cho cú sút xa tiếp theo"
+                        else -> "Chạm (360, 640)"
+                    },
+                )
+            }
+            return
+        }
+
         val plan = AutonomousDecisionBrain.planSmartShot(
             metrics = metrics,
             profile = profile,
@@ -398,9 +509,12 @@ class GameAccessibilityService : AccessibilityService() {
             detail = plan.reasonVi,
         )
         if (!ok1) return
+        if (plan.effectiveSituation != MatchSituationType.DRIBBLE) {
+            AutoPlayController.recordMatchShot(0)
+        }
 
         delay(if (plan.effectiveSituation == MatchSituationType.DRIBBLE) 500L else 600L)
-        if (!AutoPlayController.state.value.isAutoPlaying && loopJob?.isActive == true) return
+        if ((!AutoPlayController.state.value.isAutoPlaying && loopJob?.isActive == true) || !isOnTarget()) return
 
         val ballCenterX = refX(360f, w)
         val ballCenterY = refY(640f, h)
@@ -444,6 +558,58 @@ class GameAccessibilityService : AccessibilityService() {
     ) {
         val metrics = AutoPlayController.state.value.visionMetrics
         val profile = AutoPlayController.state.value.lifeProfile
+
+        if (cfg.autoEntityVision && metrics.entities.anyDetected) {
+            val balance = AutoPlayController.state.value.matchBalance
+            val combo = FieldTacticalPlanner.planFromEntities(
+                entities = metrics.entities,
+                profile = profile,
+                config = cfg,
+                isYellowDribbleSignal = true,
+                lastCornerWasRight = lastCornerWasRight,
+                balance = balance,
+            )
+            AutoPlayController.recordComboPlan(combo)
+            lastCornerWasRight = combo.aimOffsetRefX > 0
+
+            val startX = refX(360f, w)
+            val startY = cfg.ballOriginY.coerceIn(0.60f, 0.88f) * h
+            val endX = (startX + refX(combo.aimOffsetRefX.toFloat(), w)).coerceIn(16f, w - 16f)
+            val endY = (startY + refY(combo.pullDownRefY, h)).coerceIn(16f, h - 16f)
+
+            val ok = swipeLinearAsync(
+                startX = startX,
+                startY = startY,
+                endX = endX,
+                endY = endY,
+                durationMs = combo.swipeDurationMs,
+                label = if (combo.shouldPassInstead) {
+                    "${combo.action.shortBadge} (Vòng vàng): Chuyền cân bằng"
+                } else {
+                    "${combo.action.shortBadge} (Vòng vàng): Né địch mở góc"
+                },
+                detail = "${metrics.entities.detectedSummaryVi} • ${combo.reasonVi}",
+            )
+            if (!ok) return
+
+            if (combo.shouldPassInstead) {
+                AutoPlayController.recordMatchPass(combo.lockerRoomImpact.coerceAtLeast(1))
+            }
+
+            delay(480L)
+            if ((!AutoPlayController.state.value.isAutoPlaying && loopJob?.isActive == true) || !isOnTarget()) return
+            tapWithJitter(
+                refX(360f, w),
+                refY(640f, h),
+                jitterRef,
+                w,
+                h,
+                "${combo.action.shortBadge} (B2): Chốt hướng",
+                if (combo.shouldPassInstead) "Giữ hòa khí phòng thay đồ" else "Sẵn sàng sút xa khi vào vùng thoáng",
+            )
+            return
+        }
+
         val plan = AutonomousDecisionBrain.planSmartShot(
             metrics = metrics,
             profile = profile,
@@ -470,6 +636,7 @@ class GameAccessibilityService : AccessibilityService() {
         if (!ok) return
 
         delay(500L)
+        if ((!AutoPlayController.state.value.isAutoPlaying && loopJob?.isActive == true) || !isOnTarget()) return
         tapWithJitter(
             refX(360f, w),
             refY(640f, h),
@@ -568,7 +735,8 @@ class GameAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun containsLowEnergyHint(node: AccessibilityNodeInfo): Boolean {
+    private fun containsLowEnergyHint(node: AccessibilityNodeInfo, depth: Int = 0): Boolean {
+        if (depth > 12) return false
         val text = (node.text?.toString() ?: "").lowercase()
         if (text.contains("energy") || text.contains("năng lượng") || text.contains("thể lực") || text.contains("mệt")) {
             val match = Regex("""\b([1-2]?[0-9]|3[0-4])\s*%""").find(text)
@@ -576,7 +744,7 @@ class GameAccessibilityService : AccessibilityService() {
         }
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
-            if (containsLowEnergyHint(child)) return true
+            if (containsLowEnergyHint(child, depth + 1)) return true
         }
         return false
     }
@@ -587,10 +755,12 @@ class GameAccessibilityService : AccessibilityService() {
     ): AccessibilityNodeInfo? {
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
+        var visited = 0
         var bestNode: AccessibilityNodeInfo? = null
         var bestScore = Int.MAX_VALUE
 
-        while (queue.isNotEmpty()) {
+        while (queue.isNotEmpty() && visited < 180) {
+            visited++
             val node = queue.removeFirst()
             val rawText = listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
                 .joinToString(" ")
@@ -598,7 +768,7 @@ class GameAccessibilityService : AccessibilityService() {
                 .trim()
 
             if (rawText.isNotEmpty() && rawText.length <= 40 && !isUnsafeKeyword(rawText)) {
-                val matchIdx = keywords.indexOfFirst { kw -> rawText == kw || rawText.contains(kw) }
+                val matchIdx = keywords.indexOfFirst { kw -> rawText == kw || hasWord(rawText, kw) }
                 if (matchIdx >= 0) {
                     val clickable = findClickableAncestor(node)
                     if (clickable != null && clickable.isEnabled && clickable.isVisibleToUser) {
@@ -620,16 +790,41 @@ class GameAccessibilityService : AccessibilityService() {
     }
 
     private fun isUnsafeKeyword(text: String): Boolean {
-        return text.contains("buy") ||
-            text.contains("mua") ||
-            text.contains("pay") ||
+        return hasWord(text, "buy") ||
+            hasWord(text, "mua") ||
+            hasWord(text, "pay") ||
             text.contains("thanh toán") ||
-            text.contains("delete") ||
-            text.contains("xóa") ||
-            text.contains("uninstall") ||
+            hasWord(text, "purchase") ||
+            hasWord(text, "subscribe") ||
+            hasWord(text, "install") ||
+            text.contains("watch ad") ||
+            text.contains("quảng cáo") ||
+            hasWord(text, "nạp") ||
+            hasWord(text, "delete") ||
+            hasWord(text, "xóa") ||
+            hasWord(text, "uninstall") ||
             text.contains("gỡ cài đặt") ||
-            text.contains("retire") ||
+            hasWord(text, "retire") ||
             text.contains("giải nghệ")
+    }
+
+    private fun hasWord(text: String, keyword: String): Boolean {
+        val escaped = Regex.escape(keyword)
+        return Regex("""(?:^|[^\p{L}\p{N}])$escaped(?:$|[^\p{L}\p{N}])""").containsMatchIn(text)
+    }
+
+    private fun isLauncherPackage(pkg: String): Boolean {
+        if (pkg.contains("launcher", ignoreCase = true)) return true
+        val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val resolved = runCatching { packageManager.resolveActivity(homeIntent, 0)?.activityInfo?.packageName }.getOrNull()
+        return resolved != null && resolved == pkg
+    }
+
+    private fun isOnTarget(): Boolean {
+        val locked = targetPackage ?: return true
+        val activePkg = rootInActiveWindow?.packageName?.toString()
+            ?: AutoPlayController.state.value.foregroundPackage
+        return activePkg.isBlank() || activePkg == locked
     }
 
     private fun findClickableAncestor(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
@@ -794,6 +989,10 @@ class GameAccessibilityService : AccessibilityService() {
         label: String,
         detail: String,
     ): Boolean = suspendCancellableCoroutine { cont ->
+        if (!isOnTarget()) {
+            if (cont.isActive) cont.resume(false)
+            return@suspendCancellableCoroutine
+        }
         val accepted = dispatchGesture(
             gesture,
             object : GestureResultCallback() {
@@ -816,6 +1015,7 @@ class GameAccessibilityService : AccessibilityService() {
     }
 
     private fun dispatchTapAsyncFireForget(x: Float, y: Float, label: String, detail: String) {
+        if (!isOnTarget()) return
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, 65L))
@@ -855,7 +1055,6 @@ class GameAccessibilityService : AccessibilityService() {
         private const val TAG = "GameA11yService"
         private const val REF_W = 720f
         private const val REF_H = 1280f
-        private const val GEMINI_COOLDOWN_MS = 12_000L
         @Volatile var instance: GameAccessibilityService? = null
     }
 }

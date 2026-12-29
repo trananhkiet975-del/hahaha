@@ -329,3 +329,52 @@ object ShotPhysics3D {
         }
     }
 }
+
+data class StyleRiskAnalysis(
+    val style: ShotStyle3D,
+    val bestParams: ShotParams3D,
+    val result: ShotSimulationResult,
+    val benefitScore: Int,
+    val harmScore: Int,
+    val netScore: Int,
+    val isBest: Boolean = false,
+)
+
+/**
+ * Evaluates all 5 shooting styles at the current distance, wall & keeper position,
+ * returning them ranked from highest benefit / lowest risk to highest risk.
+ */
+fun ShotPhysics3D.analyzeAllStyles(base: ShotParams3D): List<StyleRiskAnalysis> {
+    val raw = ShotStyle3D.entries.map { style ->
+        val seed = base.copy(
+            style = style,
+            powerPercent = style.defaultPower,
+            elevationDeg = style.defaultElevationDeg,
+            impactX = style.defaultImpactX,
+            impactY = style.defaultImpactY,
+        )
+        val solved = solveOptimalShot(seed)
+        val res = simulate(solved)
+        val outcomeBonus = when (res.outcome) {
+            ShotOutcomeType.TOP_BINS_GOLAZO -> 42
+            ShotOutcomeType.GOAL -> 28
+            ShotOutcomeType.CROSSBAR_POST -> -8
+            ShotOutcomeType.SAVED -> -16
+            ShotOutcomeType.WALL_BLOCKED -> -24
+            ShotOutcomeType.MISSED -> -30
+        }
+        val benefit = (res.xgPercent + res.spectacleScore * 0.45f + max(0, outcomeBonus)).toInt().coerceIn(0, 160)
+        val harm = when (res.outcome) {
+            ShotOutcomeType.TOP_BINS_GOLAZO -> 8
+            ShotOutcomeType.GOAL -> 14
+            ShotOutcomeType.CROSSBAR_POST -> 58
+            ShotOutcomeType.SAVED -> 68
+            ShotOutcomeType.WALL_BLOCKED -> 82
+            ShotOutcomeType.MISSED -> 92
+        } + (100 - res.xgPercent) / 3
+        val net = benefit - harm
+        StyleRiskAnalysis(style, solved, res, benefit, harm, net)
+    }.sortedWith(compareByDescending<StyleRiskAnalysis> { it.netScore }.thenBy { it.harmScore })
+
+    return raw.mapIndexed { idx, item -> item.copy(isBest = idx == 0) }
+}

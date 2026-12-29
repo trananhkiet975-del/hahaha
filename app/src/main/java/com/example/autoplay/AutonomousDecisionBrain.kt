@@ -76,10 +76,28 @@ data class SmartShotPlan(
     val reasonVi: String,
 )
 
+data class ScenarioAnalysisItem(
+    val index: Int,
+    val label: String,
+    val category: OptionCategory,
+    val benefitScore: Int,   // 0..160 (lợi ích: danh hiệu, OVR, thể lực, quan hệ, Top 1 CLB)
+    val harmScore: Int,      // 0..150 (rủi ro/tác hại: chấn thương, tụt OVR, mất uy tín, tốn tiền)
+    val netScore: Int,       // benefitScore - harmScore
+    val reasonVi: String,
+    val isBlockedUnsafe: Boolean = false,
+    val isSelectedBest: Boolean = false,
+)
+
+data class FullScenarioAnalysis(
+    val items: List<ScenarioAnalysisItem>,
+    val best: ScenarioAnalysisItem?,
+    val botDecision: BotDecision?,
+)
+
 /**
  * Independent local utility-based reasoning brain for Football Legacy.
- * Evaluates both in-match shooting angles (using HSV open-side detection)
- * and off-pitch career/life decisions (health, energy, relationships, assets, contracts).
+ * Evaluates every option with explicit Benefit vs Harm scoring (net = benefit - harm)
+ * to always pick the highest-benefit, lowest-risk choice automatically.
  */
 object AutonomousDecisionBrain {
 
@@ -88,16 +106,16 @@ object AutonomousDecisionBrain {
     private val MORALE_REGEX = Regex("""(?:morale|tinh thần|happiness|hạnh phúc)[^0-9]{0,12}(\d{1,3})\s*%?""", RegexOption.IGNORE_CASE)
     private val FORM_REGEX = Regex("""(?:form|phong độ)[^0-9]{0,12}(\d{1,3})\s*%?""", RegexOption.IGNORE_CASE)
 
-    /**
-     * Extracts real player state numbers from visible game text without uploading screenshots.
-     */
     fun inferProfileUpdates(visibleTexts: List<String>, current: LifeProfile): LifeProfile {
         val joined = visibleTexts.joinToString(" | ")
+        val lower = joined.lowercase()
         val e = ENERGY_REGEX.find(joined)?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 0..100 }
         val h = HEALTH_REGEX.find(joined)?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 0..100 }
         val m = MORALE_REGEX.find(joined)?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 0..100 }
         val f = FORM_REGEX.find(joined)?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 0..100 }
+        val detectedPos = detectPosition(lower)
         return current.copy(
+            position = detectedPos ?: current.position,
             energy = e ?: current.energy,
             health = h ?: current.health,
             morale = m ?: current.morale,
@@ -105,10 +123,22 @@ object AutonomousDecisionBrain {
         )
     }
 
-    /**
-     * Resolves AUTO_MIXED or explicit finishing mode into a concrete Football Legacy shot/dribble plan
-     * with tailored pullback power, swipe speed, horizontal offset, and center-ball spin/tap behavior.
-     */
+    private fun detectPosition(lower: String): FootballPosition? {
+        return when {
+            hasAny(lower, "tiền đạo", "striker", "centre forward", "center forward") ||
+                Regex("""\b(st|cf|ls|rs)\b""").containsMatchIn(lower) -> FootballPosition.ST
+            hasAny(lower, "tiền vệ công", "attacking mid") ||
+                Regex("""\b(cam|amc|lam|ram)\b""").containsMatchIn(lower) -> FootballPosition.CAM
+            hasAny(lower, "chạy cánh", "winger", "wing forward") ||
+                Regex("""\b(lw|rw|lm|rm|lf|rf)\b""").containsMatchIn(lower) -> FootballPosition.WINGER
+            hasAny(lower, "trung vệ", "hậu vệ", "defender", "center back", "centre back") ||
+                Regex("""\b(cb|rb|lb|rwb|lwb|sw)\b""").containsMatchIn(lower) -> FootballPosition.CB
+            hasAny(lower, "tiền vệ trung tâm", "midfielder", "central mid") ||
+                Regex("""\b(cm|cdm|dmc|rcm|lcm)\b""").containsMatchIn(lower) -> FootballPosition.CM
+            else -> null
+        }
+    }
+
     fun planSmartShot(
         metrics: VisionMetrics,
         profile: LifeProfile,
@@ -150,7 +180,6 @@ object AutonomousDecisionBrain {
         }
         val aimOffsetRefX = if (chooseRight) magnitude else -magnitude
 
-        // Fatigue trim prevents skying the ball when energy/health are low
         val fatigueTrim = when {
             profile.health < 50 || profile.energy < 25 -> -10
             profile.energy < 40 -> -5
@@ -166,7 +195,8 @@ object AutonomousDecisionBrain {
             MatchSituationType.DRIBBLE -> config.powerPercent.coerceIn(54, 68)
             MatchSituationType.AUTO_MIXED -> config.powerPercent
         }
-        val effectivePower = (modeBasePower + fatigueTrim).coerceIn(chosenMode.basePowerMin, chosenMode.basePowerMax)
+        val trophySharpness = if (config.trophyHunterEnabled && chosenMode != MatchSituationType.DRIBBLE && profile.energy >= 45) 2 else 0
+        val effectivePower = (modeBasePower + fatigueTrim + trophySharpness).coerceIn(chosenMode.basePowerMin, chosenMode.basePowerMax)
         val pullDownRefY = if (chosenMode == MatchSituationType.DRIBBLE) {
             95f * (effectivePower / 66f).coerceIn(0.8f, 1.15f)
         } else {
@@ -181,6 +211,9 @@ object AutonomousDecisionBrain {
 
         val openDiffPct = (abs(metrics.goalRightGreenRatio - metrics.goalLeftGreenRatio) * 100f).toInt()
         val reason = buildString {
+            if (config.trophyHunterEnabled) {
+                append("🏆 Săn danh hiệu • ")
+            }
             if (config.situation == MatchSituationType.AUTO_MIXED) {
                 append("Tổng hợp chọn ${chosenMode.labelVi}: ")
             } else {
@@ -209,144 +242,354 @@ object AutonomousDecisionBrain {
     }
 
     /**
-     * Scores all visible off-pitch / interview / lifestyle / transfer options and picks the
-     * single choice maximizing long-term player career value.
+     * Full automatic Benefit vs Harm analyzer: evaluates every single visible option,
+     * calculates explicit Benefit and Harm/Risk scores, and picks the option with
+     * the highest Net Value (Benefit - Harm) while hard-blocking unsafe choices.
      */
+    fun analyzeAllOptions(
+        optionLabels: List<String>,
+        profile: LifeProfile,
+        allowLuxurySpend: Boolean,
+        timestamp: String = "",
+        trophyHunterMode: Boolean = false,
+        targetClubName: String = "",
+        prioritizeTop1Club: Boolean = true,
+        healthyLifestyleOnly: Boolean = true,
+        autoStatUpgradeEnabled: Boolean = true,
+        rankedStatPriorities: List<PlayerStatAttribute> = emptyList(),
+    ): FullScenarioAnalysis {
+        if (optionLabels.isEmpty()) {
+            return FullScenarioAnalysis(emptyList(), null, null)
+        }
+        val effectivePriorities = if (rankedStatPriorities.isNotEmpty()) {
+            rankedStatPriorities
+        } else {
+            StatUpgradeEngine.computeRankedPriorities(
+                mode = StatUpgradeMode.AUTO_OPTIMAL,
+                customOrder = emptyList(),
+                position = profile.position,
+                age = profile.age,
+                trophyHunterEnabled = trophyHunterMode,
+                healthyLifestyleOnly = healthyLifestyleOnly,
+            )
+        }
+        val rawItems = optionLabels.mapIndexed { idx, raw ->
+            analyzeSingleOption(
+                index = idx,
+                rawLabel = raw,
+                profile = profile,
+                allowLuxurySpend = allowLuxurySpend,
+                trophyHunterMode = trophyHunterMode,
+                targetClubName = targetClubName,
+                prioritizeTop1Club = prioritizeTop1Club,
+                healthyLifestyleOnly = healthyLifestyleOnly,
+                autoStatUpgradeEnabled = autoStatUpgradeEnabled,
+                rankedStatPriorities = effectivePriorities,
+            )
+        }
+        val bestRaw = rawItems
+            .filter { !it.isBlockedUnsafe }
+            .maxWithOrNull(compareBy<ScenarioAnalysisItem> { it.netScore }.thenBy { -it.harmScore }.thenBy { it.benefitScore })
+
+        val markedItems = rawItems
+            .map { it.copy(isSelectedBest = bestRaw != null && it.index == bestRaw.index) }
+            .sortedWith(compareByDescending<ScenarioAnalysisItem> { !it.isBlockedUnsafe }.thenByDescending { it.netScore }.thenBy { it.harmScore })
+
+        val markedBest = markedItems.firstOrNull { it.isSelectedBest }
+        val decision = markedBest?.let { b ->
+            BotDecision(
+                timestamp = timestamp,
+                chosenIndex = b.index,
+                chosenLabel = b.label,
+                category = b.category,
+                utilityScore = b.netScore,
+                reasonVi = "Lợi +${b.benefitScore} / Rủi ro -${b.harmScore} = ${b.netScore} • ${b.reasonVi}",
+                source = DecisionSource.LOCAL_BRAIN,
+            )
+        }
+        return FullScenarioAnalysis(markedItems, markedBest, decision)
+    }
+
     fun scoreOffPitchOptions(
         optionLabels: List<String>,
         profile: LifeProfile,
         allowLuxurySpend: Boolean,
         timestamp: String = "",
+        trophyHunterMode: Boolean = false,
+        targetClubName: String = "",
+        prioritizeTop1Club: Boolean = true,
+        healthyLifestyleOnly: Boolean = true,
+        autoStatUpgradeEnabled: Boolean = true,
+        rankedStatPriorities: List<PlayerStatAttribute> = emptyList(),
     ): BotDecision? {
-        if (optionLabels.isEmpty()) return null
-        var best: BotDecision? = null
-
-        optionLabels.forEachIndexed { idx, raw ->
-            val decision = evaluateSingleOption(idx, raw, profile, allowLuxurySpend, timestamp)
-            if (decision.category != OptionCategory.BLOCKED_UNSAFE) {
-                if (best == null || decision.utilityScore > best!!.utilityScore) {
-                    best = decision
-                }
-            }
-        }
-        return best
+        return analyzeAllOptions(
+            optionLabels = optionLabels,
+            profile = profile,
+            allowLuxurySpend = allowLuxurySpend,
+            timestamp = timestamp,
+            trophyHunterMode = trophyHunterMode,
+            targetClubName = targetClubName,
+            prioritizeTop1Club = prioritizeTop1Club,
+            healthyLifestyleOnly = healthyLifestyleOnly,
+            autoStatUpgradeEnabled = autoStatUpgradeEnabled,
+            rankedStatPriorities = rankedStatPriorities,
+        ).botDecision
     }
 
-    private fun evaluateSingleOption(
+    private fun analyzeSingleOption(
         index: Int,
         rawLabel: String,
         profile: LifeProfile,
         allowLuxurySpend: Boolean,
-        timestamp: String,
-    ): BotDecision {
+        trophyHunterMode: Boolean,
+        targetClubName: String,
+        prioritizeTop1Club: Boolean,
+        healthyLifestyleOnly: Boolean,
+        autoStatUpgradeEnabled: Boolean,
+        rankedStatPriorities: List<PlayerStatAttribute>,
+    ): ScenarioAnalysisItem {
         val text = rawLabel.lowercase().trim()
 
-        // Hard safety block: real-money IAP, destructive actions, retirement
+        // 0. Hard Safety Block: real-money IAP, destructive actions, retirement
         if (hasAny(text, "buy now", "real money", "thanh toán", "nạp tiền", "gỡ cài đặt", "uninstall", "delete", "xóa", "retire", "giải nghệ", "quit career", "mua gói")) {
-            return BotDecision(timestamp, index, rawLabel, OptionCategory.BLOCKED_UNSAFE, -999, "Chặn an toàn (thanh toán/xóa/giải nghệ)", DecisionSource.LOCAL_BRAIN)
+            return ScenarioAnalysisItem(
+                index, rawLabel, OptionCategory.BLOCKED_UNSAFE,
+                benefitScore = 0, harmScore = 150, netScore = -150,
+                reasonVi = "Chặn an toàn (thanh toán / xóa / giải nghệ)",
+                isBlockedUnsafe = true,
+            )
+        }
+
+        // 0b. Healthy Lifestyle Enforcement: hard-block harmful habits when enabled
+        val isUnhealthyHabit = hasAny(
+            text,
+            "casino", "gamble", "cờ bạc", "party", "tiệc đêm", "clubbing", "nightclub", "quán bar", "đi bar",
+            "alcohol", "beer", "wine", "rượu", "bia", "nhậu", "smoke", "thuốc lá",
+            "fast food", "junk food", "đồ ăn nhanh", "thức khuya", "stay up late",
+            "energy drink", "nước tăng lực", "skip training", "bỏ tập",
+        ) || hasWord(text, "bar") || hasWord(text, "pub")
+        if (healthyLifestyleOnly && isUnhealthyHabit) {
+            return ScenarioAnalysisItem(
+                index, rawLabel, OptionCategory.BLOCKED_UNSAFE,
+                benefitScore = 0, harmScore = 135, netScore = -135,
+                reasonVi = "Chặn theo Lối sống lành mạnh (gây hại thể trạng & kỷ luật)",
+                isBlockedUnsafe = true,
+            )
         }
 
         val (weakRelName, weakRelVal) = profile.weakestRelationship()
 
-        // 1. Rest / Recovery / Medical
-        if (hasAny(text, "rest", "nghỉ", "recover", "hồi phục", "sleep", "medical", "y tế", "bác sĩ", "doctor", "massage", "spa", "thư giãn")) {
-            val score = when {
-                profile.health < 55 -> 130
-                profile.energy < 35 -> 118
-                profile.energy < 50 -> 88
-                else -> 42
+        // 1. Healthy Lifestyle / Rest / Recovery / Nutrition / Medical
+        if (hasAny(
+                text,
+                "rest", "nghỉ", "recover", "hồi phục", "sleep", "ngủ", "medical", "y tế",
+                "bác sĩ", "doctor", "massage", "spa", "thư giãn", "nutrition", "dinh dưỡng",
+                "diet", "ăn sạch", "healthy", "lành mạnh", "physio", "vật lý trị liệu",
+                "stretch", "giãn cơ", "yoga", "meditat", "thiền", "nước", "hydrat",
+            )
+        ) {
+            val healthyBonus = if (healthyLifestyleOnly) 26 else 0
+            val benefit = when {
+                profile.health < 55 -> 138 + healthyBonus
+                profile.energy < 35 -> 126 + healthyBonus
+                profile.energy < 50 -> 96 + healthyBonus
+                else -> 64 + healthyBonus
+            }
+            val harm = when {
+                healthyLifestyleOnly -> 2
+                profile.energy >= 80 && profile.health >= 85 -> 16
+                else -> 4
             }
             val reason = when {
-                profile.health < 55 -> "Health thấp (${profile.health}%) → ưu tiên hồi phục tránh tụt OVR"
-                profile.energy < 35 -> "Energy yếu (${profile.energy}%) → nghỉ để tránh chấn thương"
-                else -> "Hồi phục nhẹ giữ thể lực cho trận lớn"
+                profile.health < 55 -> "Health thấp (${profile.health}%) → hồi phục cực lớn, gần như 0 rủi ro"
+                profile.energy < 35 -> "Energy yếu (${profile.energy}%) → ngăn chấn thương, bảo vệ phong độ"
+                healthyLifestyleOnly -> "Lối sống lành mạnh: giữ thể lực đỉnh cao & kéo dài sự nghiệp"
+                else -> "Hồi phục nhẹ bảo toàn thể lực cho trận lớn"
             }
-            return BotDecision(timestamp, index, rawLabel, OptionCategory.REST_HEALTH, score, reason, DecisionSource.LOCAL_BRAIN)
+            return ScenarioAnalysisItem(index, rawLabel, OptionCategory.REST_HEALTH, benefit, harm, benefit - harm, reason)
         }
 
-        // 2. Luxury / Wasteful spending / Gambling / Nightlife
-        if (hasAny(text, "supercar", "siêu xe", "yacht", "du thuyền", "casino", "gamble", "cờ bạc", "party", "tiệc đêm", "clubbing", "bar", "xa xỉ", "luxury")) {
-            val score = if (allowLuxurySpend && profile.morale < 65) 54 else -45
-            val reason = if (allowLuxurySpend) {
-                "Cho phép giải trí/xa xỉ tăng nhẹ tinh thần"
-            } else {
-                "Tránh chi tiêu xa xỉ/rủi ro scandal để bảo vệ tài chính & HLV"
+        // 2. Luxury / Wasteful spending / Gambling / Nightlife (high financial/scandal harm)
+        if (hasAny(text, "supercar", "siêu xe", "yacht", "du thuyền", "casino", "gamble", "cờ bạc", "party", "tiệc đêm", "clubbing", "nightclub", "quán bar", "đi bar", "xa xỉ", "luxury") || hasWord(text, "bar") || hasWord(text, "pub")) {
+            val isSevere = hasAny(text, "casino", "gamble", "cờ bạc", "party", "tiệc đêm", "clubbing", "nightclub", "quán bar", "đi bar") || hasWord(text, "bar") || hasWord(text, "pub")
+            val benefit = if (allowLuxurySpend && !healthyLifestyleOnly && profile.morale < 65) 58 else if (isSevere) 12 else 22
+            val harm = when {
+                isSevere -> 96
+                healthyLifestyleOnly -> 86
+                allowLuxurySpend -> 42
+                else -> 78
             }
-            return BotDecision(timestamp, index, rawLabel, OptionCategory.LIFESTYLE_LUXURY, score, reason, DecisionSource.LOCAL_BRAIN)
+            val reason = when {
+                isSevere -> "Rủi ro rất cao (mất phong độ, phạt kỷ luật, tụt điểm HLV)"
+                healthyLifestyleOnly -> "Ưu tiên lối sống lành mạnh, tránh chi tiêu xa xỉ thiếu bền vững"
+                else -> "Tốn tiền lớn, lợi ích tinh thần thấp hơn nhà/thú cưng"
+            }
+            return ScenarioAnalysisItem(index, rawLabel, OptionCategory.LIFESTYLE_LUXURY, benefit, harm, benefit - harm, reason)
         }
 
-        // 3. Risky / Arrogant / Conflict dialogue
+        // 3. Risky / Arrogant / Conflict dialogue (high relationship harm)
         if (hasAny(text, "argue", "cãi", "blame", "đổ lỗi", "skip training", "bỏ tập", "insult", "xúc phạm", "boast", "kiêu ngạo", "phàn nàn", "complain", "demand trade", "phá hợp đồng", "từ chối")) {
-            return BotDecision(timestamp, index, rawLabel, OptionCategory.RISKY_NEGATIVE, -60, "Tránh xung đột làm giảm uy tín HLV & đồng đội", DecisionSource.LOCAL_BRAIN)
+            val benefit = 8
+            val harm = 94
+            return ScenarioAnalysisItem(
+                index, rawLabel, OptionCategory.RISKY_NEGATIVE,
+                benefit, harm, benefit - harm,
+                "Tác hại lớn: giảm mạnh uy tín HLV, đồng đội & nguy cơ dự bị",
+            )
         }
 
-        // 4. Positive Interviews & Relationships (coach, team, media, agent, fans)
+        // 4. Positive Interviews & Relationships (high net value, tiny harm)
         if (hasAny(text, "team", "đồng đội", "humble", "khiêm tốn", "respect", "tôn trọng", "coach", "hlv", "thank", "cảm ơn", "fans", "người hâm mộ", "cổ động viên", "hard work", "cố gắng", "support", "ủng hộ", "praise", "khen", "mentor", "học hỏi", "interview", "họp báo", "gia đình", "family")) {
-            var score = 74
+            var benefit = 80
+            val harm = 5
             val boostReasons = mutableListOf<String>()
-            if (profile.morale < 60) { score += 20; boostReasons += "tăng Morale (${profile.morale}%)" }
+            if (profile.morale < 60) {
+                benefit += 20
+                boostReasons += "kéo Morale (${profile.morale}%)"
+            }
             if (weakRelVal < 55) {
                 val targetsWeak = (weakRelName == "HLV" && hasAny(text, "coach", "hlv", "respect", "hard work", "cố gắng")) ||
                     (weakRelName == "Đồng đội" && hasAny(text, "team", "đồng đội", "support", "ủng hộ")) ||
                     (weakRelName == "Người hâm mộ" && hasAny(text, "fan", "hâm mộ", "cổ động", "thank", "cảm ơn")) ||
                     (weakRelName == "Truyền thông" && hasAny(text, "humble", "khiêm tốn", "interview", "họp báo", "praise"))
                 if (targetsWeak) {
-                    score += 30
+                    benefit += 32
                     boostReasons += "cứu quan hệ thấp nhất ($weakRelName $weakRelVal%)"
                 }
             }
-            val reason = if (boostReasons.isEmpty()) "Giữ hình ảnh chuyên nghiệp +5 quan hệ" else "Tối ưu: ${boostReasons.joinToString(", ")}"
-            return BotDecision(timestamp, index, rawLabel, OptionCategory.RELATIONSHIP_INTERVIEW, score, reason, DecisionSource.LOCAL_BRAIN)
+            val reason = if (boostReasons.isEmpty()) "An toàn, tăng điểm uy tín HLV/đồng đội/fan" else boostReasons.joinToString(", ")
+            return ScenarioAnalysisItem(index, rawLabel, OptionCategory.RELATIONSHIP_INTERVIEW, benefit, harm, benefit - harm, reason)
         }
 
         // 5. Smart Value Lifestyle (House / Pet / Healthy living)
         if (hasAny(text, "pet", "thú cưng", "dog", "cat", "chó", "mèo", "house", "nhà", "home", "apartment", "căn hộ", "ngoại hình", "hair", "appearance", "giày", "boots")) {
-            val score = if (profile.morale < 65) 86 else 56
-            val reason = if (profile.morale < 65) "Morale thấp (${profile.morale}%) → ưu tiên thú cưng/nhà tăng hạnh phúc bền vững" else "Nâng cấp đời sống hợp lý, cân bằng tài chính"
-            return BotDecision(timestamp, index, rawLabel, OptionCategory.LIFESTYLE_VALUE, score, reason, DecisionSource.LOCAL_BRAIN)
+            val benefit = if (profile.morale < 65) 96 else 68
+            val harm = 14
+            val reason = if (profile.morale < 65) "Morale thấp (${profile.morale}%) → tăng hạnh phúc bền vững, rủi ro thấp" else "Nâng cấp đời sống hợp lý, cân bằng tài chính"
+            return ScenarioAnalysisItem(index, rawLabel, OptionCategory.LIFESTYLE_VALUE, benefit, harm, benefit - harm, reason)
         }
 
-        // 6. Contract / Transfer / Loan
-        if (hasAny(text, "starter", "đá chính", "loan", "cho mượn", "extend", "gia hạn", "renew", "sign", "ký", "offer", "chuyển nhượng", "transfer", "agent", "người đại diện", "champions", "cup", "cúp")) {
-            var score = 70
-            if (profile.contractYearsLeft <= 1 && profile.form >= 70) score += 28
-            if (hasAny(text, "starter", "đá chính", "cup", "cúp")) score += 16
-            if (hasAny(text, "loan", "cho mượn") && profile.age <= 22) score += 18
-            val reason = "Tối ưu cơ hội ra sân & hợp đồng ở tuổi ${profile.age} (HĐ còn ${profile.contractYearsLeft} năm)"
-            return BotDecision(timestamp, index, rawLabel, OptionCategory.TRANSFER_CONTRACT, score, reason, DecisionSource.LOCAL_BRAIN)
+        // 6. Contract / Transfer / Loan / Top-1 Club / Major Trophy & Award
+        val isBenchRisk = hasAny(text, "dự bị", "bench", "ngồi ngoài", "reserve")
+        val matchesTop1Keyword = prioritizeTop1Club && hasAny(
+            text,
+            "top 1", "#1", "hạng 1", "xếp hạng 1", "số 1", "rank 1", "first place", "1st",
+            "real madrid", "bayern", "psg", "paris",
+        )
+        if (hasAny(
+                text,
+                "starter", "đá chính", "loan", "cho mượn", "extend", "gia hạn", "renew", "sign", "ký",
+                "offer", "chuyển nhượng", "transfer", "agent", "người đại diện",
+                "champions", "cup", "cúp", "final", "chung kết", "world cup", "mundial",
+                "continental", "châu lục", "olympic", "ballon", "bóng vàng", "golden boot",
+                "vua phá lưới", "mvp", "record", "kỷ lục", "national", "tuyển", "đtqg",
+            ) || matchesTop1Keyword || (trophyHunterMode && targetClubName.isNotBlank() && text.contains(targetClubName.lowercase())) || isBenchRisk
+        ) {
+            var benefit = if (isBenchRisk) 42 else 78
+            var harm = if (isBenchRisk) (if (profile.age <= 24) 68 else 42) else 12
+            val reasons = mutableListOf<String>()
+            if (isBenchRisk) reasons += "nguy cơ chững OVR vì ít phút thi đấu"
+            if (profile.contractYearsLeft <= 1 && profile.form >= 70 && !isBenchRisk) benefit += 24
+            if (hasAny(text, "starter", "đá chính", "cup", "cúp")) {
+                benefit += 18
+                harm = maxOf(6, harm - 4)
+            }
+            if (hasAny(text, "loan", "cho mượn") && profile.age <= 22) {
+                benefit += 20
+                reasons += "tăng phút ra sân tuổi ${profile.age}"
+            }
+            if (matchesTop1Keyword && !isBenchRisk) {
+                benefit += 42
+                reasons += "ưu tiên CLB #1 (Top 1)"
+            }
+            if (trophyHunterMode && !isBenchRisk) {
+                val isMajorTrophy = hasAny(
+                    text,
+                    "champions", "cup", "cúp", "final", "chung kết", "world cup", "mundial",
+                    "continental", "châu lục", "olympic", "ballon", "bóng vàng", "golden boot",
+                    "vua phá lưới", "mvp", "record", "kỷ lục", "national", "tuyển", "đtqg",
+                )
+                if (isMajorTrophy) {
+                    benefit += 34
+                    reasons += "mục tiêu 100% danh hiệu"
+                }
+                if (targetClubName.isNotBlank() && text.contains(targetClubName.lowercase())) {
+                    benefit += 22
+                    reasons += "CLB mục tiêu $targetClubName"
+                }
+            }
+            val reason = if (reasons.isNotEmpty()) reasons.joinToString(", ") else "Tối ưu cơ hội ra sân & hợp đồng"
+            return ScenarioAnalysisItem(index, rawLabel, OptionCategory.TRANSFER_CONTRACT, benefit, harm, benefit - harm, reason)
         }
 
-        // 7. Training Drills
-        if (hasAny(text, "train", "tập", "drill", "gym", "shooting", "dứt điểm", "passing", "chuyền", "speed", "tốc độ", "tactic", "chiến thuật", "practice", "stamina", "thể lực")) {
+        // 7. Training Drills & Stat Upgrades (boosted strongly by active priority ranking!)
+        val statMatch = if (autoStatUpgradeEnabled) {
+            StatUpgradeEngine.matchOptionPriority(text, rankedStatPriorities)
+        } else {
+            null
+        }
+        if (statMatch != null || hasAny(text, "train", "tập", "drill", "gym", "shooting", "dứt điểm", "passing", "chuyền", "speed", "tốc độ", "tactic", "chiến thuật", "practice", "stamina", "thể lực", "upgrade", "nâng cấp", "skill", "chỉ số", "boost")) {
             val posMatch = when (profile.position) {
                 FootballPosition.ST -> hasAny(text, "shoot", "dứt điểm", "finish", "penalty", "volley")
                 FootballPosition.CAM, FootballPosition.CM -> hasAny(text, "pass", "chuyền", "tactic", "chiến thuật", "vision")
                 FootballPosition.WINGER -> hasAny(text, "speed", "tốc độ", "dribbl", "rê")
                 FootballPosition.CB -> hasAny(text, "gym", "defen", "phòng ngự", "thể lực", "stamina")
             }
-            val score = when {
-                profile.health < 55 || profile.energy < 35 -> 18
-                profile.energy >= 65 && posMatch -> 108
-                profile.energy >= 60 -> 88
-                else -> 58
+            val isHeavy = hasAny(text, "nặng", "hard", "intense", "gym")
+            val priorityBonus = when (statMatch?.second) {
+                1 -> 44
+                2 -> 32
+                3 -> 22
+                4 -> 14
+                5 -> 8
+                else -> 0
+            }
+            val isPureStatUpgrade = hasAny(text, "upgrade", "nâng cấp", "+1", "+2", "chỉ số", "attribute", "skill point")
+            val trophyAttackBoost = if (trophyHunterMode && profile.energy >= 60 && profile.health >= 55 && hasAny(text, "shoot", "dứt điểm", "finish", "penalty", "volley")) 12 else 0
+            val benefit = (if (posMatch) 96 else 80) + trophyAttackBoost + priorityBonus
+            val harm = if (isPureStatUpgrade) {
+                2 // spending earned skill points has zero fatigue/injury risk
+            } else when {
+                profile.health < 55 -> 96
+                profile.energy < 35 -> 88
+                profile.energy < 50 -> if (isHeavy) 56 else 36
+                else -> if (isHeavy) 22 else 14
             }
             val reason = when {
-                profile.energy < 35 -> "Thể lực thấp (${profile.energy}%) — không nên tập nặng"
-                posMatch -> "Đúng bài tập sở trường ${profile.position.code} khi Energy tốt (${profile.energy}%)"
-                else -> "Tập luyện tăng OVR (Energy ${profile.energy}%)"
+                !isPureStatUpgrade && (profile.health < 55 || profile.energy < 35) ->
+                    "Nguy cơ chấn thương cao khi thể lực yếu (${profile.energy}%)"
+                statMatch != null && statMatch.second <= 3 ->
+                    "Ưu tiên chỉ số #${statMatch.second} (${statMatch.first.labelVi})${if (isPureStatUpgrade) " • 0 rủi ro chấn thương" else ""}"
+                trophyAttackBoost > 0 ->
+                    "Đúng bài dứt điểm săn danh hiệu khi thể lực sung mãn"
+                posMatch ->
+                    "Đúng sở trường ${profile.position.code}, tăng OVR nhanh"
+                else ->
+                    "Tập luyện / nâng chỉ số tăng OVR cân bằng"
             }
-            return BotDecision(timestamp, index, rawLabel, OptionCategory.TRAINING, score, reason, DecisionSource.LOCAL_BRAIN)
+            return ScenarioAnalysisItem(index, rawLabel, OptionCategory.TRAINING, benefit, harm, benefit - harm, reason)
         }
 
         // 8. Generic safe Continue / Play / Advance
         if (hasAny(text, "play match", "tiếp tục", "continue", "next", "play", "bắt đầu", "start", "xác nhận", "confirm", "đồng ý", "ok", "second half", "claim", "nhận", "bỏ qua", "skip")) {
-            return BotDecision(timestamp, index, rawLabel, OptionCategory.CONTINUE_NEUTRAL, 52, "Chuyển nhanh sang diễn biến tiếp theo", DecisionSource.LOCAL_BRAIN)
+            return ScenarioAnalysisItem(index, rawLabel, OptionCategory.CONTINUE_NEUTRAL, 60, 6, 54, "An toàn, chuyển nhanh sang diễn biến tiếp theo")
         }
 
-        return BotDecision(timestamp, index, rawLabel, OptionCategory.CONTINUE_NEUTRAL, 15, "Lựa chọn trung lập", DecisionSource.LOCAL_BRAIN)
+        return ScenarioAnalysisItem(index, rawLabel, OptionCategory.CONTINUE_NEUTRAL, 32, 16, 16, "Lựa chọn trung lập, rủi ro thấp")
     }
 
     private fun hasAny(text: String, vararg keywords: String): Boolean {
-        return keywords.any { text.contains(it) }
+        return keywords.any { kw ->
+            if (kw.length <= 3 && kw.all { it.isLetter() && it.code < 128 }) {
+                hasWord(text, kw)
+            } else {
+                text.contains(kw)
+            }
+        }
+    }
+
+    private fun hasWord(text: String, keyword: String): Boolean {
+        val escaped = Regex.escape(keyword)
+        return Regex("""(?:^|[^\p{L}\p{N}])$escaped(?:$|[^\p{L}\p{N}])""").containsMatchIn(text)
     }
 }

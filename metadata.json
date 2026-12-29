@@ -1,6 +1,6 @@
 {
   "name": "PlayForge",
-  "description": "Tạo, chơi thử và gỡ lỗi trò chơi tự động từ video gameplay bằng AI.",
+  "description": "Tự chơi Football Legacy với Radar Hợp Nhất 1-trong-1, tự chỉnh cách sút theo cự ly, cân bằng chuyền/sút, lối sống lành mạnh & nâng chỉ số theo vị trí, kèm phân tích video gameplay bằng AI.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

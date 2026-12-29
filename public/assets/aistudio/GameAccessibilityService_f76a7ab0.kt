@@ -1,0 +1,909 @@
+package com.example.autoplay
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Bitmap
+import android.graphics.Path
+import android.graphics.Rect
+import android.hardware.display.DisplayManager
+import android.os.Build
+import android.util.DisplayMetrics
+import android.util.Log
+import android.view.Display
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import com.example.football.MatchSituationType
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.random.Random
+
+class GameAccessibilityService : AccessibilityService() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var loopJob: Job? = null
+    private var shotStepIndex = 0
+    private var lastCornerWasRight: Boolean? = null
+    private var lastSimSpeedTapMs = 0L
+    private var lastGeminiCallMs = 0L
+    @Volatile private var stepInFlight = false
+    private var targetPackage: String? = null
+    private var lastState: LegacyGameState? = null
+    private var sameStateCount = 0
+    private val launcherPackage: String? by lazy {
+        val home = android.content.Intent(android.content.Intent.ACTION_MAIN)
+            .addCategory(android.content.Intent.CATEGORY_HOME)
+        packageManager.resolveActivity(home, 0)?.activityInfo?.packageName
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        instance = this
+        AutoPlayController.loadConfigIfNeeded(this)
+        AutoPlayController.setAccessibilityConnected(true)
+        AutoPlayController.recordLog("Trợ năng đã kết nối", "Sẵn sàng phân tích HSV và tự động chơi Football Legacy", false)
+
+        serviceScope.launch {
+            AutoPlayController.state
+                .map { it.isAutoPlaying }
+                .distinctUntilChanged()
+                .collect { playing ->
+                    if (playing) {
+                        startAutoLoop()
+                    } else {
+                        stopAutoLoop()
+                    }
+                }
+        }
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val pkg = event?.packageName?.toString() ?: return
+        if (pkg.isNotBlank() && pkg != "android" && pkg != "com.android.systemui") {
+            AutoPlayController.setForegroundPackage(pkg)
+        }
+    }
+
+    override fun onInterrupt() {
+        AutoPlayController.setAutoPlaying(false, "Hệ thống tạm ngắt Trợ năng")
+        stopAutoLoop()
+    }
+
+    override fun onDestroy() {
+        stopAutoLoop()
+        serviceScope.cancel()
+        instance = null
+        AutoPlayController.setAccessibilityConnected(false)
+        super.onDestroy()
+    }
+
+    private fun startAutoLoop() {
+        stopAutoLoop()
+        targetPackage = null
+        lastState = null
+        sameStateCount = 0
+        loopJob = serviceScope.launch {
+            while (isActive && AutoPlayController.state.value.isAutoPlaying) {
+                val nextDelayMs = runSingleAutonomousStep(allowOwnAppSkip = true)
+                delay(nextDelayMs.coerceIn(350L, 5000L))
+            }
+        }
+    }
+
+    private fun stopAutoLoop() {
+        loopJob?.cancel()
+        loopJob = null
+    }
+
+    fun performSingleStepManual() {
+        if (stepInFlight) return
+        serviceScope.launch {
+            runSingleAutonomousStep(allowOwnAppSkip = true)
+        }
+    }
+
+    private suspend fun runSingleAutonomousStep(allowOwnAppSkip: Boolean): Long {
+        if (stepInFlight) return 400L
+        stepInFlight = true
+        try {
+            val snapshot = AutoPlayController.state.value
+            val activePkg = rootInActiveWindow?.packageName?.toString() ?: snapshot.foregroundPackage
+
+            if (allowOwnAppSkip && activePkg == applicationContext.packageName) {
+                AutoPlayController.recordLog("Đang ở PlayForge", "Chuyển sang Football Legacy để bot tự chạy", false)
+                return 1200L
+            }
+            if (allowOwnAppSkip && activePkg == "com.android.systemui") {
+                return 600L
+            }
+            // Chỉ thao tác trong đúng game được mở đầu tiên sau khi bấm Bắt đầu
+            if (snapshot.isAutoPlaying) {
+                if (targetPackage == null) {
+                    if (activePkg.isNullOrBlank() || activePkg == "android" || activePkg == launcherPackage) return 800L
+                    targetPackage = activePkg
+                    AutoPlayController.recordLog("Đã khóa vào game", "$activePkg", false)
+                }
+                if (activePkg != targetPackage) {
+                    sameStateCount = 0
+                    return 1000L
+                }
+            }
+
+            val cfg = snapshot.config
+            return when (cfg.mode) {
+                AutoPlayMode.VISION_HSV_BOT -> runVisionHsvBotStep(cfg)
+                AutoPlayMode.MENU_ONLY -> {
+                    if (!tryTapSafeMenuNode(cfg.autoRestOnLowEnergyHint)) {
+                        AutoPlayController.recordLog("Đang quét nút...", "Chưa thấy nút Tiếp tục / Chơi trên màn hình", false)
+                    }
+                    cfg.intervalMs
+                }
+                AutoPlayMode.SWIPE_ONLY -> {
+                    dispatchCalibratedFootballGesture(cfg)
+                    cfg.intervalMs
+                }
+                AutoPlayMode.SMART_FULL -> {
+                    val tapped = tryTapSafeMenuNode(cfg.autoRestOnLowEnergyHint)
+                    if (!tapped) {
+                        dispatchCalibratedFootballGesture(cfg)
+                    }
+                    cfg.intervalMs
+                }
+            }
+        } finally {
+            stepInFlight = false
+        }
+    }
+
+    /**
+     * Exact native Android port of the user's FootballLegacyBot Python script:
+     * 720x1280 reference coordinate system scaled dynamically to active display bounds.
+     */
+    private suspend fun runVisionHsvBotStep(cfg: AutoPlayConfig): Long {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            // Fallback on Android 7-10 where AccessibilityService.takeScreenshot is unavailable
+            val tapped = tryTapSafeMenuNode(cfg.autoRestOnLowEnergyHint)
+            if (!tapped) dispatchCalibratedFootballGesture(cfg)
+            return cfg.intervalMs
+        }
+
+        val metrics = captureAndDetectHsv() ?: run {
+            return max(950L, cfg.intervalMs)
+        }
+        AutoPlayController.updateVisionMetrics(metrics)
+
+        val (w, h) = getScreenSizePx()
+        val jitterRef = cfg.jitterPxRef
+
+        // Đợi nhiều khung hình giống nhau để không bấm nhầm lúc đang chuyển cảnh
+        sameStateCount = if (metrics.state == lastState) sameStateCount + 1 else 1
+        lastState = metrics.state
+        val needed = if (metrics.state == LegacyGameState.UNKNOWN_TRANSITION) 3 else 2
+        if (AutoPlayController.state.value.isAutoPlaying && sameStateCount < needed) return 400L
+
+        return when (metrics.state) {
+            LegacyGameState.MENU_PLAY_MATCH -> {
+                val x = refX(360f, w)
+                val y = refY(1140f, h)
+                tapWithJitter(x, y, jitterRef, w, h, "[Menu] Bấm PLAY MATCH", "Vùng cam ${pct(metrics.orangePlayRatio)}%")
+                2500L
+            }
+            LegacyGameState.SIMULATION -> {
+                val now = System.currentTimeMillis()
+                if (cfg.autoFastForwardSim && now - lastSimSpeedTapMs >= 3800L) {
+                    lastSimSpeedTapMs = now
+                    tapWithJitter(
+                        refX(605f, w),
+                        refY(1135f, h),
+                        jitterRef,
+                        w,
+                        h,
+                        "Tăng tốc mô phỏng (SIMULATION)",
+                        "Chạm góc phải thanh điều khiển (Tím ${pct(metrics.purpleSimRatio)}%)",
+                    )
+                } else {
+                    AutoPlayController.recordLog(
+                        "Đang mô phỏng (SIMULATION)",
+                        "Giữ nhịp quét nhanh (Tím ${pct(metrics.purpleSimRatio)}%)",
+                        false,
+                    )
+                }
+                450L
+            }
+            LegacyGameState.ACTION_SHOOT -> {
+                handleShootTwoStage(cfg, metrics, w, h, jitterRef)
+                2000L
+            }
+            LegacyGameState.ACTION_DRIBBLE_OR_PASS -> {
+                handleDribbleOrPassTwoStage(cfg, w, h, jitterRef, metrics.yellowCircleRatio)
+                1500L
+            }
+            LegacyGameState.ACTION_BALL_SPIN_OR_CONTINUE -> {
+                val x = refX(360f, w)
+                val y = refY(640f, h)
+                tapWithJitter(x, y, jitterRef, w, h, "Chạm xoáy bóng / Tiếp tục", "Sân xanh ${pct(metrics.greenPitchRatio)}%")
+                600L
+            }
+            LegacyGameState.UNKNOWN_TRANSITION -> {
+                if (cfg.autoOffPitchLife && handleAutonomousOffPitchLife(cfg)) {
+                    return 1150L
+                }
+                sameStateCount = 0
+                // Ưu tiên nút có chữ rõ ràng trước khi chạm mù theo tọa độ
+                if (tryTapSafeMenuNode(cfg.autoRestOnLowEnergyHint)) return 1100L
+                // Ported fallback from Python bot:
+                // tap(360, 1120) -> Second Half / Continue; sleep 0.4s; tap(360, 950) -> Interview / Dialog
+                tapWithJitter(
+                    refX(360f, w),
+                    refY(1120f, h),
+                    jitterRef,
+                    w,
+                    h,
+                    "Chuyển cảnh: Second Half / Continue",
+                    "Tọa độ (360, 1120) theo tỷ lệ",
+                )
+                delay(400L)
+                tapWithJitter(
+                    refX(360f, w),
+                    refY(950f, h),
+                    jitterRef,
+                    w,
+                    h,
+                    "Chuyển cảnh: Phỏng vấn / Hội thoại",
+                    "Tọa độ (360, 950) theo tỷ lệ",
+                )
+                800L
+            }
+        }
+    }
+
+    /**
+     * Independent off-pitch life brain:
+     * 1) Infers player Energy/Health/Morale/Form from visible screen text
+     * 2) Gathers all safe clickable choice cards/buttons
+     * 3) Calls Gemini AI (text-only, cooldown-gated) or instant local utility scorer
+     * 4) Records full Vietnamese rationale and executes the highest-career-benefit choice
+     */
+    private suspend fun handleAutonomousOffPitchLife(cfg: AutoPlayConfig): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val allTexts = mutableListOf<String>()
+        val candidates = mutableListOf<Pair<String, AccessibilityNodeInfo>>()
+        collectScreenContext(root, allTexts, candidates)
+
+        if (allTexts.isNotEmpty()) {
+            val currentProfile = AutoPlayController.state.value.lifeProfile
+            val updatedProfile = AutonomousDecisionBrain.inferProfileUpdates(allTexts, currentProfile)
+            if (updatedProfile != currentProfile) {
+                AutoPlayController.updateLifeProfile { updatedProfile }
+            }
+        }
+
+        if (candidates.isEmpty()) return false
+        val distinctOptions = candidates
+            .distinctBy { it.first.lowercase().trim() }
+            .take(8)
+        val labels = distinctOptions.map { it.first }
+        val profile = AutoPlayController.state.value.lifeProfile
+
+        val now = System.currentTimeMillis()
+        var decision: BotDecision? = null
+
+        if (cfg.useGeminiReasoning && labels.size >= 2 && now - lastGeminiCallMs >= GEMINI_COOLDOWN_MS) {
+            lastGeminiCallMs = now
+            AutoPlayController.setThinkingAi(true)
+            decision = try {
+                GeminiTacticalAdvisor.chooseBestOption(
+                    options = labels,
+                    profile = profile,
+                    allowLuxurySpend = cfg.allowLuxurySpend,
+                )
+            } finally {
+                AutoPlayController.setThinkingAi(false)
+            }
+        }
+
+        if (decision == null) {
+            decision = AutonomousDecisionBrain.scoreOffPitchOptions(
+                optionLabels = labels,
+                profile = profile,
+                allowLuxurySpend = cfg.allowLuxurySpend,
+            )
+        }
+        val chosen = decision ?: return false
+        val targetNode = distinctOptions.getOrNull(chosen.chosenIndex)?.second ?: return false
+
+        AutoPlayController.recordDecision(chosen)
+        val bounds = Rect()
+        targetNode.getBoundsInScreen(bounds)
+        val clicked = targetNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (clicked) {
+            AutoPlayController.recordGestureExecuted(
+                "Chọn \"${chosen.chosenLabel.take(28)}\" (${chosen.source.labelVi})",
+                chosen.reasonVi,
+            )
+            return true
+        }
+        if (bounds.width() > 4 && bounds.height() > 4) {
+            dispatchTapAsyncFireForget(
+                bounds.exactCenterX(),
+                bounds.exactCenterY(),
+                "Chọn \"${chosen.chosenLabel.take(28)}\" (${chosen.source.labelVi})",
+                chosen.reasonVi,
+            )
+            return true
+        }
+        return false
+    }
+
+    private fun collectScreenContext(
+        root: AccessibilityNodeInfo,
+        textsOut: MutableList<String>,
+        optionsOut: MutableList<Pair<String, AccessibilityNodeInfo>>,
+    ) {
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 180) {
+            visited++
+            val node = queue.removeFirst()
+            val rawText = listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
+                .joinToString(" ")
+                .trim()
+
+            if (rawText.isNotEmpty() && rawText.length <= 90) {
+                if (textsOut.size < 45) textsOut.add(rawText)
+                val clickable = findClickableAncestor(node)
+                if (clickable != null && clickable.isEnabled && clickable.isVisibleToUser && !isUnsafeKeyword(rawText.lowercase())) {
+                    val rect = Rect()
+                    clickable.getBoundsInScreen(rect)
+                    if (rect.width() >= 28 && rect.height() >= 24 && rawText.length >= 2) {
+                        optionsOut.add(rawText.take(60) to clickable)
+                    }
+                }
+            }
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.add(it) }
+            }
+        }
+    }
+
+    /**
+     * Intelligent two-stage shoot powered by AutonomousDecisionBrain:
+     * 1) Inspects left vs right pitch openness (goalLeftGreenRatio vs goalRightGreenRatio) + fatigue
+     * 2) Pulls DOWN from control circle (360, 990) with adaptive power & corner offset
+     * 3) Waits 600ms and swipes giant pixel ball at screen center (360, 640) for opposite finesse curve
+     */
+    private suspend fun handleShootTwoStage(
+        cfg: AutoPlayConfig,
+        metrics: VisionMetrics,
+        w: Float,
+        h: Float,
+        jitterRef: Int,
+    ) {
+        val profile = AutoPlayController.state.value.lifeProfile
+        val plan = AutonomousDecisionBrain.planSmartShot(
+            metrics = metrics,
+            profile = profile,
+            config = cfg,
+            lastCornerWasRight = lastCornerWasRight,
+        )
+        lastCornerWasRight = plan.aimOffsetRefX > 0
+
+        AutoPlayController.recordDecision(
+            BotDecision(
+                chosenIndex = if (plan.aimOffsetRefX > 0) 1 else 0,
+                chosenLabel = "${plan.effectiveSituation.labelVi} ${plan.cornerLabelVi} (${plan.effectivePowerPercent}%)",
+                category = OptionCategory.CONTINUE_NEUTRAL,
+                utilityScore = 95,
+                reasonVi = plan.reasonVi,
+                source = DecisionSource.LOCAL_BRAIN,
+            ),
+        )
+
+        val startX = refX(360f, w)
+        val startY = cfg.ballOriginY.coerceIn(0.60f, 0.88f) * h
+        val endX = (startX + refX(plan.aimOffsetRefX.toFloat(), w)).coerceIn(16f, w - 16f)
+        val endY = (startY + refY(plan.pullDownRefY, h)).coerceIn(16f, h - 16f)
+
+        val ok1 = swipeLinearAsync(
+            startX = startX,
+            startY = startY,
+            endX = endX,
+            endY = endY,
+            durationMs = plan.swipeDurationMs,
+            label = "${plan.effectiveSituation.labelVi} (B1): ${plan.cornerLabelVi} • lực ${plan.effectivePowerPercent}%",
+            detail = plan.reasonVi,
+        )
+        if (!ok1) return
+
+        delay(if (plan.effectiveSituation == MatchSituationType.DRIBBLE) 500L else 600L)
+        if (!AutoPlayController.state.value.isAutoPlaying && loopJob?.isActive == true) return
+
+        val ballCenterX = refX(360f, w)
+        val ballCenterY = refY(640f, h)
+
+        if (plan.needsSpinSwipe) {
+            val spinEndX = (ballCenterX + refX(plan.curveRefPx, w)).coerceIn(16f, w - 16f)
+            swipeLinearAsync(
+                startX = ballCenterX,
+                startY = ballCenterY,
+                endX = spinEndX,
+                endY = ballCenterY,
+                durationMs = 150L,
+                label = "${plan.effectiveSituation.labelVi} (B2): Vuốt xoáy giữa màn hình",
+                detail = "Xoáy ${if (plan.curveRefPx < 0) "trái" else "phải"} (${plan.curveRefPx.toInt()}px)",
+            )
+        } else {
+            tapWithJitter(
+                ballCenterX,
+                ballCenterY,
+                jitterRef,
+                w,
+                h,
+                "${plan.effectiveSituation.labelVi} (B2): Xác nhận giữa màn hình",
+                "Chạm (360, 640) theo tỷ lệ",
+            )
+        }
+    }
+
+    /**
+     * Port of Python handle_dribble_or_pass():
+     * 1) Pull down from (360, 990) by ~95px with random X in [-30..30]
+     * 2) Wait 500ms
+     * 3) Tap center (360, 640)
+     */
+    private suspend fun handleDribbleOrPassTwoStage(
+        cfg: AutoPlayConfig,
+        w: Float,
+        h: Float,
+        jitterRef: Int,
+        yellowRatio: Float,
+    ) {
+        val metrics = AutoPlayController.state.value.visionMetrics
+        val profile = AutoPlayController.state.value.lifeProfile
+        val plan = AutonomousDecisionBrain.planSmartShot(
+            metrics = metrics,
+            profile = profile,
+            config = cfg,
+            lastCornerWasRight = lastCornerWasRight,
+            isYellowDribbleSignal = true,
+        )
+        lastCornerWasRight = plan.aimOffsetRefX > 0
+
+        val startX = refX(360f, w)
+        val startY = cfg.ballOriginY.coerceIn(0.60f, 0.88f) * h
+        val endX = (startX + refX(plan.aimOffsetRefX.toFloat(), w)).coerceIn(16f, w - 16f)
+        val endY = (startY + refY(plan.pullDownRefY, h)).coerceIn(16f, h - 16f)
+
+        val ok = swipeLinearAsync(
+            startX = startX,
+            startY = startY,
+            endX = endX,
+            endY = endY,
+            durationMs = plan.swipeDurationMs,
+            label = "${plan.effectiveSituation.labelVi} (B1): Lực ${plan.effectivePowerPercent}%",
+            detail = "Vòng vàng ${pct(yellowRatio)}% • ${plan.reasonVi}",
+        )
+        if (!ok) return
+
+        delay(500L)
+        tapWithJitter(
+            refX(360f, w),
+            refY(640f, h),
+            jitterRef,
+            w,
+            h,
+            "${plan.effectiveSituation.labelVi} (B2): Xác nhận giữa màn hình",
+            "Chạm (360, 640) theo tỷ lệ",
+        )
+    }
+
+    private suspend fun captureAndDetectHsv(): VisionMetrics? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+
+        val screenshotResult = suspendCancellableCoroutine<ScreenshotResult?> { cont ->
+            try {
+                takeScreenshot(
+                    Display.DEFAULT_DISPLAY,
+                    mainExecutor,
+                    object : TakeScreenshotCallback {
+                        override fun onSuccess(screenshot: ScreenshotResult) {
+                            if (cont.isActive) cont.resume(screenshot)
+                            else screenshot.hardwareBuffer.close()
+                        }
+
+                        override fun onFailure(errorCode: Int) {
+                            if (errorCode != ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
+                                Log.w(TAG, "takeScreenshot failed: code=$errorCode")
+                            }
+                            if (cont.isActive) cont.resume(null)
+                        }
+                    },
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "takeScreenshot threw", e)
+                if (cont.isActive) cont.resume(null)
+            }
+        } ?: return null
+
+        return withContext(Dispatchers.Default) {
+            val buffer = screenshotResult.hardwareBuffer
+            var hwBitmap: Bitmap? = null
+            var softBitmap: Bitmap? = null
+            try {
+                hwBitmap = Bitmap.wrapHardwareBuffer(buffer, screenshotResult.colorSpace)
+                if (hwBitmap == null) return@withContext null
+                softBitmap = hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                FootballLegacyVisionDetector.detect(softBitmap)
+            } catch (e: Exception) {
+                Log.w(TAG, "HSV bitmap analysis failed", e)
+                null
+            } finally {
+                softBitmap?.recycle()
+                hwBitmap?.recycle()
+                buffer.close()
+            }
+        }
+    }
+
+    private fun tryTapSafeMenuNode(preferRestWhenLowEnergy: Boolean): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val lowEnergyDetected = if (preferRestWhenLowEnergy) containsLowEnergyHint(root) else false
+
+        val keywords = buildList {
+            if (lowEnergyDetected) {
+                addAll(listOf("nghỉ", "rest", "recover", "hồi phục", "sleep"))
+            }
+            addAll(
+                listOf(
+                    "play match", "tiếp tục", "continue", "next", "play", "bắt đầu", "start",
+                    "xác nhận", "confirm", "đồng ý", "bỏ qua", "skip", "ok",
+                    "ra sân", "trận đấu", "kick off", "second half", "claim", "nhận",
+                ),
+            )
+        }
+
+        val targetNode = findMatchingClickableNode(root, keywords) ?: return false
+        val bounds = Rect()
+        targetNode.getBoundsInScreen(bounds)
+        val label = (targetNode.text?.toString() ?: targetNode.contentDescription?.toString() ?: "Nút game")
+            .trim()
+            .take(36)
+
+        val clickedDirect = targetNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (clickedDirect) {
+            AutoPlayController.recordGestureExecuted("Chạm nút \"$label\"", "Tự động chuyển bước ($label)")
+            return true
+        }
+
+        if (bounds.width() > 4 && bounds.height() > 4) {
+            val cx = bounds.exactCenterX()
+            val cy = bounds.exactCenterY()
+            dispatchTapAsyncFireForget(cx, cy, "Chạm nút \"$label\"", "Tọa độ (${cx.toInt()}, ${cy.toInt()})")
+            return true
+        }
+        return false
+    }
+
+    private fun containsLowEnergyHint(node: AccessibilityNodeInfo): Boolean {
+        val text = (node.text?.toString() ?: "").lowercase()
+        if (text.contains("energy") || text.contains("năng lượng") || text.contains("thể lực") || text.contains("mệt")) {
+            val match = Regex("""\b([1-2]?[0-9]|3[0-4])\s*%""").find(text)
+            if (match != null) return true
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            if (containsLowEnergyHint(child)) return true
+        }
+        return false
+    }
+
+    private fun findMatchingClickableNode(
+        root: AccessibilityNodeInfo,
+        keywords: List<String>,
+    ): AccessibilityNodeInfo? {
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var bestNode: AccessibilityNodeInfo? = null
+        var bestScore = Int.MAX_VALUE
+
+        while (queue.isNotEmpty()) {
+            val node = queue.removeFirst()
+            val rawText = listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
+                .joinToString(" ")
+                .lowercase()
+                .trim()
+
+            if (rawText.isNotEmpty() && rawText.length <= 40 && !isUnsafeKeyword(rawText)) {
+                val matchIdx = keywords.indexOfFirst { kw -> hasWord(rawText, kw) }
+                if (matchIdx >= 0) {
+                    val clickable = findClickableAncestor(node)
+                    if (clickable != null && clickable.isEnabled && clickable.isVisibleToUser) {
+                        val rect = Rect()
+                        clickable.getBoundsInScreen(rect)
+                        if (rect.width() >= 24 && rect.height() >= 24 && matchIdx < bestScore) {
+                            bestScore = matchIdx
+                            bestNode = clickable
+                        }
+                    }
+                }
+            }
+
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        return bestNode
+    }
+
+    private fun hasWord(text: String, word: String): Boolean =
+        Regex("(?<![\\p{L}\\p{N}])" + Regex.escape(word) + "(?![\\p{L}\\p{N}])").containsMatchIn(text)
+
+    private fun isOnTarget(): Boolean {
+        val target = targetPackage ?: return true
+        if (!AutoPlayController.state.value.isAutoPlaying) return true
+        val current = rootInActiveWindow?.packageName?.toString() ?: return true
+        return current == target
+    }
+
+    private fun isUnsafeKeyword(text: String): Boolean {
+        return listOf("purchase", "subscribe", "install", "watch ad", "quảng cáo", "nạp").any { hasWord(text, it) } ||
+            text.contains("buy") ||
+            text.contains("mua") ||
+            text.contains("pay") ||
+            text.contains("thanh toán") ||
+            text.contains("delete") ||
+            text.contains("xóa") ||
+            text.contains("uninstall") ||
+            text.contains("gỡ cài đặt") ||
+            text.contains("retire") ||
+            text.contains("giải nghệ")
+    }
+
+    private fun findClickableAncestor(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var cur: AccessibilityNodeInfo? = node
+        var depth = 0
+        while (cur != null && depth < 4) {
+            if (cur.isClickable) return cur
+            cur = cur.parent
+            depth++
+        }
+        return null
+    }
+
+    private suspend fun dispatchCalibratedFootballGesture(cfg: AutoPlayConfig) {
+        val (screenW, screenH) = getScreenSizePx()
+        val startX = cfg.ballOriginX * screenW
+        val startY = cfg.ballOriginY * screenH
+
+        val alternateRight = if (cfg.alternateCorners) (shotStepIndex % 2 == 0) else (cfg.targetX >= 0.5f)
+        shotStepIndex++
+
+        val resolvedTargetXNorm = if (cfg.alternateCorners) {
+            val offsetFromCenter = max(0.12f, abs(cfg.targetX - 0.50f))
+            if (alternateRight) (0.50f + offsetFromCenter).coerceAtMost(0.86f) else (0.50f - offsetFromCenter).coerceAtLeast(0.14f)
+        } else {
+            cfg.targetX
+        }
+        val targetX = resolvedTargetXNorm * screenW
+        val targetY = cfg.targetY * screenH
+
+        val powerScale = (cfg.powerPercent / 100f).coerceIn(0.40f, 1.0f)
+        val rawDx = targetX - startX
+        val rawDy = targetY - startY
+        val endX = (startX + rawDx * powerScale).coerceIn(20f, screenW - 20f)
+        val endY = (startY + rawDy * powerScale).coerceIn(20f, screenH - 20f)
+
+        val curveSign = if (cfg.alternateCorners) {
+            if (alternateRight) 1f else -1f
+        } else {
+            if (cfg.curvePercent >= 0) 1f else -1f
+        }
+        val curveMagnitude = abs(cfg.curvePercent) / 100f
+        val pathLen = max(120f, hypot(endX - startX, endY - startY))
+
+        val path = Path()
+        val durationMs: Long
+        val actionLabel: String
+        val cornerText = if (alternateRight) "phải" else "trái"
+
+        val effectiveSit = if (cfg.situation == MatchSituationType.AUTO_MIXED) {
+            val cycle = listOf(
+                MatchSituationType.OPEN_PLAY_SHOT,
+                MatchSituationType.FREE_KICK,
+                MatchSituationType.PENALTY,
+                MatchSituationType.VOLLEY,
+                MatchSituationType.DRIBBLE,
+            )
+            cycle[shotStepIndex % cycle.size]
+        } else {
+            cfg.situation
+        }
+
+        when (effectiveSit) {
+            MatchSituationType.AUTO_MIXED, MatchSituationType.OPEN_PLAY_SHOT -> {
+                val ctrlX = ((startX + endX) / 2f + curveSign * curveMagnitude * pathLen * 0.16f)
+                    .coerceIn(16f, screenW - 16f)
+                val ctrlY = (startY + endY) / 2f
+                path.moveTo(startX, startY)
+                path.quadTo(ctrlX, ctrlY, endX, endY)
+                durationMs = (330L - (powerScale * 110L)).toLong().coerceIn(180L, 340L)
+                actionLabel = "Sút chính diện góc $cornerText"
+            }
+            MatchSituationType.FREE_KICK -> {
+                val ctrlX = ((startX + endX) / 2f + curveSign * curveMagnitude * pathLen * 0.42f)
+                    .coerceIn(16f, screenW - 16f)
+                val ctrlY = (startY + endY) / 2f
+                path.moveTo(startX, startY)
+                path.quadTo(ctrlX, ctrlY, endX, endY)
+                durationMs = (480L - (powerScale * 170L)).toLong().coerceIn(240L, 480L)
+                actionLabel = "Sút phạt xoáy góc $cornerText"
+            }
+            MatchSituationType.PENALTY -> {
+                val ctrlX = ((startX + endX) / 2f + curveSign * curveMagnitude * pathLen * 0.14f)
+                    .coerceIn(16f, screenW - 16f)
+                val ctrlY = (startY + endY) / 2f
+                path.moveTo(startX, startY)
+                path.quadTo(ctrlX, ctrlY, endX, endY)
+                durationMs = (340L - (powerScale * 120L)).toLong().coerceIn(180L, 360L)
+                actionLabel = "Penalty góc cao $cornerText"
+            }
+            MatchSituationType.VOLLEY -> {
+                val ctrlX = ((startX + endX) / 2f + curveSign * curveMagnitude * pathLen * 0.22f)
+                    .coerceIn(16f, screenW - 16f)
+                val ctrlY = (startY + endY) / 2f
+                path.moveTo(startX, startY)
+                path.quadTo(ctrlX, ctrlY, endX, endY)
+                durationMs = (300L - (powerScale * 100L)).toLong().coerceIn(170L, 320L)
+                actionLabel = "Vô lê góc $cornerText"
+            }
+            MatchSituationType.DRIBBLE -> {
+                val weaveEndX = (startX + curveSign * min(screenW * 0.28f, pathLen * 0.55f))
+                    .coerceIn(20f, screenW - 20f)
+                val weaveEndY = (startY - min(screenH * 0.22f, pathLen * 0.45f))
+                    .coerceIn(20f, screenH - 20f)
+                val midX = ((startX + weaveEndX) / 2f - curveSign * screenW * 0.08f)
+                    .coerceIn(16f, screenW - 16f)
+                val midY = (startY + weaveEndY) / 2f
+                path.moveTo(startX, startY)
+                path.quadTo(midX, midY, weaveEndX, weaveEndY)
+                durationMs = 380L
+                actionLabel = "Rê bóng đổi hướng $cornerText"
+            }
+        }
+
+        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        val detail = "Lực ${cfg.powerPercent}% • Xoáy ${(curveSign * curveMagnitude * 100).toInt()}% • ${durationMs}ms"
+        dispatchGestureAwait(gesture, actionLabel, detail)
+    }
+
+    private suspend fun tapWithJitter(
+        baseX: Float,
+        baseY: Float,
+        jitterRef: Int,
+        screenW: Float,
+        screenH: Float,
+        label: String,
+        detail: String,
+    ): Boolean {
+        val jx = if (jitterRef > 0) Random.nextInt(-jitterRef, jitterRef + 1) * (screenW / REF_W) else 0f
+        val jy = if (jitterRef > 0) Random.nextInt(-jitterRef, jitterRef + 1) * (screenH / REF_H) else 0f
+        val rx = (baseX + jx).coerceIn(10f, screenW - 10f)
+        val ry = (baseY + jy).coerceIn(10f, screenH - 10f)
+        val path = Path().apply { moveTo(rx, ry) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 65L))
+            .build()
+        return dispatchGestureAwait(gesture, label, detail)
+    }
+
+    private suspend fun swipeLinearAsync(
+        startX: Float,
+        startY: Float,
+        endX: Float,
+        endY: Float,
+        durationMs: Long,
+        label: String,
+        detail: String,
+    ): Boolean {
+        val path = Path().apply {
+            moveTo(startX, startY)
+            lineTo(endX, endY)
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs.coerceAtLeast(80L)))
+            .build()
+        return dispatchGestureAwait(gesture, label, detail)
+    }
+
+    private suspend fun dispatchGestureAwait(
+        gesture: GestureDescription,
+        label: String,
+        detail: String,
+    ): Boolean = suspendCancellableCoroutine { cont ->
+        if (!isOnTarget()) {
+            cont.resume(false)
+            return@suspendCancellableCoroutine
+        }
+        val accepted = dispatchGesture(
+            gesture,
+            object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    AutoPlayController.recordGestureExecuted(label, detail)
+                    if (cont.isActive) cont.resume(true)
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    AutoPlayController.recordLog("Thao tác bị hủy", "Có thể người dùng vừa chạm màn hình", false)
+                    if (cont.isActive) cont.resume(false)
+                }
+            },
+            null,
+        )
+        if (!accepted) {
+            Log.w(TAG, "dispatchGesture rejected by system")
+            if (cont.isActive) cont.resume(false)
+        }
+    }
+
+    private fun dispatchTapAsyncFireForget(x: Float, y: Float, label: String, detail: String) {
+        if (!isOnTarget()) return
+        val path = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 65L))
+            .build()
+        dispatchGesture(
+            gesture,
+            object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    AutoPlayController.recordGestureExecuted(label, detail)
+                }
+            },
+            null,
+        )
+    }
+
+    private fun refX(x720: Float, screenW: Float): Float = (x720 / REF_W) * screenW
+    private fun refY(y1280: Float, screenH: Float): Float = (y1280 / REF_H) * screenH
+    private fun pct(ratio: Float): Int = (ratio * 100f).toInt().coerceIn(0, 100)
+
+    private fun getScreenSizePx(): Pair<Float, Float> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val wm = getSystemService(WindowManager::class.java)
+            val bounds = wm.currentWindowMetrics.bounds
+            bounds.width().toFloat() to bounds.height().toFloat()
+        } else {
+            val dm = DisplayMetrics()
+            val display = getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
+            @Suppress("DEPRECATION")
+            display?.getRealMetrics(dm)
+            val w = if (dm.widthPixels > 0) dm.widthPixels.toFloat() else 720f
+            val h = if (dm.heightPixels > 0) dm.heightPixels.toFloat() else 1280f
+            w to h
+        }
+    }
+
+    companion object {
+        private const val TAG = "GameA11yService"
+        private const val REF_W = 720f
+        private const val REF_H = 1280f
+        private const val GEMINI_COOLDOWN_MS = 12_000L
+        @Volatile var instance: GameAccessibilityService? = null
+    }
+}

@@ -510,7 +510,7 @@ class GameSimulationEngine {
                         onGround = true
                     }
                 }
-                px = 0.22f.coerceAtLeast(px).coerceAtMost(0.60f)
+                px = px.coerceIn(0.14f, 0.68f)
             } else {
                 py += pvy * dt
                 py = py.coerceIn(0.14f, 0.90f)

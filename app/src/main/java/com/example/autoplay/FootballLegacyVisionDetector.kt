@@ -30,6 +30,7 @@ data class VisionMetrics(
     val goalLeftGreenRatio: Float = 0f,
     val goalRightGreenRatio: Float = 0f,
     val openGoalSide: OpenGoalSide = OpenGoalSide.BALANCED,
+    val entities: FieldEntities = FieldEntities(),
 )
 
 /**
@@ -168,6 +169,19 @@ object FootballLegacyVisionDetector {
             else -> LegacyGameState.UNKNOWN_TRANSITION
         }
 
+        // 6. Detect Ball, Opponents, Goalkeeper & Goal whenever on the live pitch
+        val entities = if (greenRatio > GREEN_THRESHOLD) {
+            FieldEntityVisionDetector.detectEntities(bitmap)
+        } else {
+            FieldEntities()
+        }
+
+        val resolvedOpenSide = when {
+            entities.goal.detected || entities.goalkeeper.detected || entities.opponents.isNotEmpty() ->
+                entities.openCornerSide
+            else -> openGoalSide
+        }
+
         return VisionMetrics(
             state = state,
             orangePlayRatio = orangeRatio,
@@ -177,7 +191,8 @@ object FootballLegacyVisionDetector {
             yellowCircleRatio = yellowRatio,
             goalLeftGreenRatio = goalLeftGreen,
             goalRightGreenRatio = goalRightGreen,
-            openGoalSide = openGoalSide,
+            openGoalSide = resolvedOpenSide,
+            entities = entities,
         )
     }
 

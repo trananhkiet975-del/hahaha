@@ -32,7 +32,6 @@ import kotlinx.coroutines.launch
 
 enum class AppTab(val labelVi: String) {
     AUTOPLAY("Tự chơi"),
-    COACH("Chiến thuật"),
     PIPELINE("Phân tích"),
     SANDBOX("Gỡ lỗi"),
     STUDIO("Kho lưu"),
@@ -290,7 +289,8 @@ class MainViewModel(
         val repo = repository ?: return
         if (blueprintId.isBlank()) return
         viewModelScope.launch {
-            val currentBest = maxOf(score, active?.bestScore ?: 0L)
+            val baseBest = if (active?.id == blueprintId) active.bestScore else 0L
+            val currentBest = maxOf(score, baseBest)
             repo.updateBestScore(blueprintId, currentBest, mode.name)
         }
     }

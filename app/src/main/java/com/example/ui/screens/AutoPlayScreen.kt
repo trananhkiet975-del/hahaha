@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -49,6 +50,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -89,7 +93,14 @@ import com.example.autoplay.AutoPlayMode
 import com.example.autoplay.GameOverlayService
 import com.example.autoplay.VisionMetrics
 import com.example.football.MatchSituationType
-import com.example.ui.components.AutoPlayBrainPanel
+import com.example.football.PackClub
+import com.example.football.TrophyPackRepository
+import com.example.model.GameBlueprint
+import com.example.ui.components.FieldVisionRadarCard
+import com.example.ui.components.LifestyleAndStatUpgradeCard
+import com.example.ui.components.ScenarioAutoAnalyzerCard
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.ui.theme.CyberAmber
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.EmeraldMint
@@ -102,17 +113,29 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+private enum class AutoPlaySubMode(val labelVi: String) {
+    BOT_AUTO("Bot Tự chơi"),
+    TACTICS_MODE("Chiến thuật & 3D"),
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AutoPlayScreen(
-    onOpenCoach: () -> Unit,
+    onLoadPresetToSandbox: (GameBlueprint) -> Unit,
+    onAnalyzeFootballVideo: () -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val runtime by AutoPlayController.state.collectAsStateWithLifecycle()
+    var activeSubMode by remember { mutableStateOf(AutoPlaySubMode.BOT_AUTO) }
 
-    var hasOverlayPermission by remember { mutableStateOf(AutoPlayController.isOverlayPermissionGranted(context)) }
-    var hasAccessibilityPermission by remember { mutableStateOf(AutoPlayController.isAccessibilityPermissionEnabled(context)) }
+    BackHandler(enabled = activeSubMode != AutoPlaySubMode.BOT_AUTO) {
+        activeSubMode = AutoPlaySubMode.BOT_AUTO
+    }
+
+    var hasOverlayPermission by remember { mutableStateOf(false) }
+    var hasAccessibilityPermission by remember { mutableStateOf(runtime.isAccessibilityConnected) }
+    var topClubs by remember { mutableStateOf<List<PackClub>>(TrophyPackRepository.getCachedPackData()?.topClubs.orEmpty()) }
     var hasNotificationPermission by remember {
         mutableStateOf(
             Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
@@ -127,8 +150,17 @@ fun AutoPlayScreen(
         hasNotificationPermission = granted
     }
 
-    LaunchedEffect(Unit) {
-        AutoPlayController.loadConfigIfNeeded(context)
+    LaunchedEffect(context) {
+        AutoPlayController.loadConfigAsync(context)
+        val (overlayOk, a11yOk, loadedClubs) = withContext(Dispatchers.IO) {
+            val ov = AutoPlayController.isOverlayPermissionGranted(context)
+            val ac = AutoPlayController.isAccessibilityPermissionEnabled(context)
+            val clubs = TrophyPackRepository.loadPackData(context).topClubs
+            Triple(ov, ac, clubs)
+        }
+        hasOverlayPermission = overlayOk
+        hasAccessibilityPermission = a11yOk
+        topClubs = loadedClubs
     }
 
     DisposableEffect(lifecycleOwner, context) {
@@ -151,7 +183,7 @@ fun AutoPlayScreen(
             text = {
                 Text(
                     "PlayForge sử dụng Android AccessibilityService để:\n" +
-                        "• Chụp khung hình cục bộ trong RAM (Android 11+) nhằm phân tích vùng màu HSV của Football Legacy (PLAY MATCH cam, màn hình tím, sân xanh, vòng đỏ/vàng).\n" +
+                        "• Chụp khung hình cục bộ trong RAM (Android 11+) nhằm phân tích vùng màu HSV và nhận diện Bóng, Đối thủ, Thủ môn, Gôn trên sân Football Legacy để tự rê bóng và sút xa.\n" +
                         "• Thực hiện cử chỉ vuốt kéo lực ngược, vuốt xoáy quả bóng ở giữa màn hình và chạm qua thông báo thay bạn.\n\n" +
                         "Ứng dụng không gửi ảnh chụp màn hình lên máy chủ, bỏ qua các nút mua sắm/xóa dữ liệu/giải nghệ và chỉ chạy khi bạn bấm Bắt đầu.",
                 )
@@ -181,27 +213,75 @@ fun AutoPlayScreen(
     val allCoreReady = hasOverlayPermission && (hasAccessibilityPermission || runtime.isAccessibilityConnected)
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 780.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "Tự chơi & Nút nổi",
+                        text = "Tự chơi & Tối ưu",
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     Text(
-                        text = "Chạy đè lên Football Legacy, tự động chạm nút & vuốt cong theo lực/góc/xoáy tối ưu.",
+                        text = if (activeSubMode == AutoPlaySubMode.BOT_AUTO) {
+                            "Chạy đè lên Football Legacy, tự động chạm nút & vuốt cong theo lực/góc/xoáy tối ưu."
+                        } else {
+                            "Gộp trọn bộ Lab Sút 3D, Danh hiệu 100%, Sa bàn, Lịch tuần & Quan hệ trong một chế độ riêng."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    AutoPlaySubMode.entries.forEachIndexed { idx, sub ->
+                        SegmentedButton(
+                            selected = activeSubMode == sub,
+                            onClick = { activeSubMode = sub },
+                            shape = SegmentedButtonDefaults.itemShape(idx, AutoPlaySubMode.entries.size),
+                            modifier = Modifier.testTag("autoplay_submode_${sub.name.lowercase()}"),
+                        ) {
+                            Text(sub.labelVi, maxLines = 1, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
             }
+
+            if (activeSubMode == AutoPlaySubMode.TACTICS_MODE) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    FootballCoachScreen(
+                        isEmbedded = true,
+                        onLoadPresetToSandbox = onLoadPresetToSandbox,
+                        onAnalyzeFootballVideo = onAnalyzeFootballVideo,
+                        onApplyToAutoPlay = { situation, solution ->
+                            AutoPlayController.applyShotSolution(context, situation, solution)
+                            activeSubMode = AutoPlaySubMode.BOT_AUTO
+                        },
+                        onSync3DToAutoPlay = { powerPct, curvePct, label ->
+                            AutoPlayController.updateConfig(context) { cfg ->
+                                cfg.copy(powerPercent = powerPct, curvePercent = curvePct, enableSpinSwipe = true)
+                            }
+                            AutoPlayController.recordLog("Đồng bộ từ Lab 3D", "$label • Lực $powerPct% • Xoáy $curvePct%", false)
+                            activeSubMode = AutoPlaySubMode.BOT_AUTO
+                        },
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
 
             // Status Banner
             item {
@@ -315,9 +395,114 @@ fun AutoPlayScreen(
                 }
             }
 
-            // Autonomous Reasoning Brain + Off-Pitch Life Automation + In-App Test Simulator
+            // Direct Trophy Hunter & Top-1 Club Priority Card (replaces removed independent thinking mode)
             item {
-                AutoPlayBrainPanel(runtime = runtime)
+                val top1Club = topClubs.firstOrNull()
+                val currentIdx = topClubs.indexOfFirst { it.name == runtime.config.targetClubName }
+                val currentClub = topClubs.getOrNull(currentIdx)
+                val rankLabel = if (currentIdx >= 0) "#${currentIdx + 1} " else ""
+                Surface(
+                    color = SurfaceSlate,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.5.dp, CyberAmber.copy(alpha = 0.6f), RoundedCornerShape(18.dp)),
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Mục tiêu Danh hiệu & CLB Top 1", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                                Text(
+                                    text = "CLB mục tiêu: $rankLabel${runtime.config.targetClubName}" + (currentClub?.let { " (OVR ${it.avgTop11})" } ?: ""),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = CyberAmber,
+                                )
+                            }
+                            if (top1Club != null && runtime.config.targetClubName != top1Club.name) {
+                                OutlinedButton(
+                                    onClick = {
+                                        TrophyPackRepository.setTargetClubId(context, top1Club.id)
+                                        AutoPlayController.updateConfig(context) {
+                                            it.copy(targetClubName = top1Club.name, prioritizeTop1Club = true)
+                                        }
+                                    },
+                                    modifier = Modifier.height(40.dp),
+                                ) {
+                                    Text("Chọn #1", maxLines = 1)
+                                }
+                            } else {
+                                Surface(color = CyberAmber.copy(alpha = 0.16f), shape = RoundedCornerShape(50)) {
+                                    Text(
+                                        text = "TOP 1",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = CyberAmber,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        DirectSwitchRow(
+                            title = "Ưu tiên CLB xếp hạng 1 (Top 1)",
+                            subtitle = "Tự ưu tiên chuyển nhượng & gia hạn đội #1 (${top1Club?.name ?: "Real Madrid"})",
+                            checked = runtime.config.prioritizeTop1Club,
+                            color = CyberAmber,
+                            onCheckedChange = { v ->
+                                if (v && top1Club != null) {
+                                    TrophyPackRepository.setTargetClubId(context, top1Club.id)
+                                }
+                                AutoPlayController.updateConfig(context) { cfg ->
+                                    if (v && top1Club != null) {
+                                        cfg.copy(prioritizeTop1Club = true, targetClubName = top1Club.name)
+                                    } else {
+                                        cfg.copy(prioritizeTop1Club = v)
+                                    }
+                                }
+                            },
+                        )
+                        DirectSwitchRow(
+                            title = "Chế độ Săn 100% Danh hiệu",
+                            subtitle = "Ưu tiên C1, giải quốc nội, ĐTQG, QBV, Vua phá lưới & MVP",
+                            checked = runtime.config.trophyHunterEnabled,
+                            color = EmeraldMint,
+                            onCheckedChange = { v -> AutoPlayController.updateConfig(context) { it.copy(trophyHunterEnabled = v) } },
+                        )
+                        DirectSwitchRow(
+                            title = "Tự động chọn họp báo & lịch tuần",
+                            subtitle = "Chọn nhanh theo quy tắc cố định (không chờ AI suy luận)",
+                            checked = runtime.config.autoOffPitchLife,
+                            color = ElectricCyan,
+                            onCheckedChange = { v -> AutoPlayController.updateConfig(context) { it.copy(autoOffPitchLife = v) } },
+                        )
+                        DirectSwitchRow(
+                            title = "Tự tăng tốc mô phỏng (SIMULATION)",
+                            subtitle = "Tự chạm nút tăng tốc ở góc phải khi phát hiện nền tím",
+                            checked = runtime.config.autoFastForwardSim,
+                            color = CyberAmber,
+                            onCheckedChange = { v -> AutoPlayController.updateConfig(context) { it.copy(autoFastForwardSim = v) } },
+                        )
+                    }
+                }
+            }
+
+            // Multi-entity Vision Radar (Ball, Opponents, GK, Goal) + Dribble-to-Long-Shot Combo
+            item {
+                FieldVisionRadarCard(runtime = runtime)
+            }
+
+            // Healthy Lifestyle & Auto/Custom Player Stat Upgrade
+            item {
+                LifestyleAndStatUpgradeCard(runtime = runtime)
+            }
+
+            // Automatic Benefit vs Harm Analyzer for every scenario
+            item {
+                ScenarioAutoAnalyzerCard(runtime = runtime)
             }
 
             // Live HSV Vision Detector Telemetry
@@ -454,8 +639,8 @@ fun AutoPlayScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text("Mô phỏng quỹ đạo vuốt trên màn hình", style = MaterialTheme.typography.titleMedium, color = Color.White)
-                            TextButton(onClick = onOpenCoach) {
-                                Text("Lấy từ Chiến thuật")
+                            TextButton(onClick = { activeSubMode = AutoPlaySubMode.TACTICS_MODE }) {
+                                Text("Mở Sút 3D & Chiến thuật")
                             }
                         }
 
@@ -593,6 +778,8 @@ fun AutoPlayScreen(
             } else {
                 items(runtime.logs) { log ->
                     LogRow(log)
+                }
+            }
                 }
             }
         }
@@ -800,6 +987,12 @@ private fun VisionTelemetryCard(metrics: VisionMetrics) {
             HsvBarRow("Vòng vàng CHUYỀN (>1.7%)", metrics.yellowCircleRatio, CyberAmber)
             HsvBarRow("Góc trái thoáng (Aim)", metrics.goalLeftGreenRatio, ElectricCyan)
             HsvBarRow("Góc phải thoáng (Aim)", metrics.goalRightGreenRatio, EmeraldMint)
+            val e = metrics.entities
+            Text(
+                text = "Thực thể sân: ${e.detectedSummaryVi} • Cự ly: ${if (e.isLongShotRange) "Sút xa" else "Gần"}",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (e.anyDetected) EmeraldMint else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Text(
                 text = "Hướng sút ưu tiên: ${metrics.openGoalSide.labelVi}",
                 style = MaterialTheme.typography.labelSmall,
@@ -850,5 +1043,30 @@ private fun LogRow(log: AutoPlayLogEntry) {
             }
             Text(log.timestamp, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+}
+
+@Composable
+private fun DirectSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    color: Color,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, color = Color.White)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(checkedTrackColor = color),
+        )
     }
 }

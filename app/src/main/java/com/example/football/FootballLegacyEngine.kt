@@ -28,6 +28,7 @@ enum class FootballPosition(val code: String, val labelVi: String) {
 
 enum class FootballMoment(val labelVi: String) {
     SHOT_LAB_3D("Phòng Lab Sút 3D"),
+    TROPHY_CONQUEST("Chinh phục 100% Danh hiệu"),
     MATCH_PLAY("Tình huống trận đấu"),
     CAREER_WEEK("Sự nghiệp & Thể lực"),
     CONTRACT_MEDIA("Quan hệ & Đời sống"),

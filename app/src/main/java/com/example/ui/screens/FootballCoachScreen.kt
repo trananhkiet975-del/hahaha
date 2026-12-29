@@ -2,11 +2,13 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -60,6 +62,7 @@ import com.example.football.ShotSolution
 import com.example.model.GameBlueprint
 import com.example.ui.components.FootballPitchOptimizerCanvas
 import com.example.ui.components.ShotLab3DPanel
+import com.example.ui.components.TrophyConquestPanel
 import com.example.ui.theme.CyberAmber
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.EmeraldMint
@@ -76,6 +79,7 @@ fun FootballCoachScreen(
     onAnalyzeFootballVideo: () -> Unit,
     onApplyToAutoPlay: (MatchSituationType, ShotSolution) -> Unit,
     onSync3DToAutoPlay: (powerPercent: Int, curvePercent: Int, label: String) -> Unit,
+    isEmbedded: Boolean = false,
 ) {
     var activeMoment by remember { mutableStateOf(FootballMoment.SHOT_LAB_3D) }
     var careerState by remember { mutableStateOf(PlayerCareerState()) }
@@ -97,67 +101,94 @@ fun FootballCoachScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 780.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            contentPadding = PaddingValues(
+                horizontal = 16.dp,
+                vertical = if (isEmbedded) 8.dp else 14.dp,
+            ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Trợ lý Football Legacy",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
-                        Text(
-                            text = "Tối ưu lối chơi, đường vuốt sút/chuyền, thể lực & hợp đồng theo thời gian thực.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            if (!isEmbedded) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Trợ lý Football Legacy",
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = MaterialTheme.colorScheme.onBackground,
+                            )
+                            Text(
+                                text = "Tối ưu lối chơi, đường vuốt sút/chuyền, thể lực & hợp đồng theo thời gian thực.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        FilterChip(
+                            selected = debugOverlay,
+                            onClick = { debugOverlay = !debugOverlay },
+                            label = { Text("Debug", maxLines = 1) },
+                            leadingIcon = { Icon(Icons.Filled.BugReport, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         )
                     }
-                    FilterChip(
-                        selected = debugOverlay,
-                        onClick = { debugOverlay = !debugOverlay },
-                        label = { Text("Debug", maxLines = 1) },
-                        leadingIcon = { Icon(Icons.Filled.BugReport, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    )
                 }
             }
 
-            // Active Auto-Play status banner
-            item {
-                Surface(
-                    color = SurfaceElevated,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, EmeraldMint.copy(alpha = 0.45f), RoundedCornerShape(14.dp)),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+            // Active Auto-Play status banner (compact when embedded; skip verbose box on 3D Lab so viewport leads)
+            if (!isEmbedded || activeMoment == FootballMoment.MATCH_PLAY) {
+                item {
+                    Surface(
+                        color = SurfaceElevated,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, EmeraldMint.copy(alpha = 0.45f), RoundedCornerShape(14.dp)),
                     ) {
-                        Icon(Icons.Filled.SportsSoccer, contentDescription = null, tint = EmeraldMint, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = "Đã liên kết với Bộ tự chơi (Nút nổi & Trợ năng). Tính góc/lực/xoáy tại đây rồi bấm Áp dụng để bot tự vuốt trên Football Legacy.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.SportsSoccer, contentDescription = null, tint = EmeraldMint, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (isEmbedded) {
+                                    "Kéo bóng, thủ môn hoặc hậu vệ trên sa bàn rồi bấm Áp dụng."
+                                } else {
+                                    "Đã liên kết với Bộ tự chơi (Nút nổi & Trợ năng). Tính góc/lực/xoáy tại đây rồi bấm Áp dụng để bot tự vuốt trên Football Legacy."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (isEmbedded) {
+                                Spacer(Modifier.width(6.dp))
+                                FilterChip(
+                                    selected = debugOverlay,
+                                    onClick = { debugOverlay = !debugOverlay },
+                                    label = { Text("Debug", maxLines = 1) },
+                                    leadingIcon = { Icon(Icons.Filled.BugReport, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                )
+                            }
+                        }
                     }
                 }
             }
 
             // Mode selector
             item {
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                val tabScroll = rememberScrollState()
+                SingleChoiceSegmentedButtonRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(tabScroll),
+                ) {
                     val items = listOf(
-                        FootballMoment.SHOT_LAB_3D to "Sút 3D",
+                        FootballMoment.SHOT_LAB_3D to "3D",
+                        FootballMoment.TROPHY_CONQUEST to "Danh hiệu",
                         FootballMoment.MATCH_PLAY to "Sa bàn",
-                        FootballMoment.CAREER_WEEK to "Lịch tuần",
+                        FootballMoment.CAREER_WEEK to "Tuần",
                         FootballMoment.CONTRACT_MEDIA to "Quan hệ",
                     )
                     items.forEachIndexed { idx, (moment, label) ->
@@ -173,15 +204,17 @@ fun FootballCoachScreen(
                 }
             }
 
-            // Position Chips
-            item {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FootballPosition.entries.forEach { pos ->
-                        FilterChip(
-                            selected = careerState.position == pos,
-                            onClick = { careerState = careerState.copy(position = pos) },
-                            label = { Text("${pos.code} • ${pos.labelVi}", maxLines = 1) },
-                        )
+            // Position Chips (only shown where position affects calculations)
+            if (activeMoment != FootballMoment.SHOT_LAB_3D && activeMoment != FootballMoment.TROPHY_CONQUEST) {
+                item {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FootballPosition.entries.forEach { pos ->
+                            FilterChip(
+                                selected = careerState.position == pos,
+                                onClick = { careerState = careerState.copy(position = pos) },
+                                label = { Text("${pos.code} • ${pos.labelVi}", maxLines = 1) },
+                            )
+                        }
                     }
                 }
             }
@@ -192,6 +225,11 @@ fun FootballCoachScreen(
                         ShotLab3DPanel(
                             onSyncToAutoPlay = onSync3DToAutoPlay,
                         )
+                    }
+                }
+                FootballMoment.TROPHY_CONQUEST -> {
+                    item {
+                        TrophyConquestPanel()
                     }
                 }
                 FootballMoment.MATCH_PLAY -> {
