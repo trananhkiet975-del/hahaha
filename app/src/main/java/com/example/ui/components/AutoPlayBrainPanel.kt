@@ -103,6 +103,7 @@ fun AutoPlayBrainPanel(runtime: AutoPlayRuntimeState) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var selectedScenario by remember { mutableStateOf(BrainScenario.WEEK_LIFE) }
+    var isThinkingAi by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // 1. Live AI Reasoning Card
@@ -123,7 +124,7 @@ fun AutoPlayBrainPanel(runtime: AutoPlayRuntimeState) {
                         Icon(Icons.Filled.Psychology, contentDescription = null, tint = EmeraldMint, modifier = Modifier.size(22.dp))
                         Text("Bộ não suy luận độc lập", style = MaterialTheme.typography.titleMedium, color = Color.White)
                     }
-                    if (runtime.isThinkingAi) {
+                    if (isThinkingAi) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = ElectricCyan)
                     } else {
                         val badgeColor = if (runtime.lastDecision?.source == DecisionSource.GEMINI_AI) ElectricCyan else EmeraldMint
@@ -255,7 +256,7 @@ fun AutoPlayBrainPanel(runtime: AutoPlayRuntimeState) {
                         scope.launch {
                             var result: BotDecision? = null
                             if (cfg.useGeminiReasoning) {
-                                AutoPlayController.setThinkingAi(true)
+                                isThinkingAi = true
                                 result = try {
                                     GeminiTacticalAdvisor.chooseBestOption(
                                         options = sc.options,
@@ -264,7 +265,7 @@ fun AutoPlayBrainPanel(runtime: AutoPlayRuntimeState) {
                                         contextHint = "Tình huống ${sc.labelVi} trong Football Legacy",
                                     )
                                 } finally {
-                                    AutoPlayController.setThinkingAi(false)
+                                    isThinkingAi = false
                                 }
                             }
                             if (result == null) {
@@ -284,14 +285,14 @@ fun AutoPlayBrainPanel(runtime: AutoPlayRuntimeState) {
                             }
                         }
                     },
-                    enabled = !runtime.isThinkingAi,
+                    enabled = !isThinkingAi,
                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldMint, contentColor = Color(0xFF042117)),
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("run_brain_test_button"),
                 ) {
                     Icon(Icons.Filled.Psychology, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (runtime.isThinkingAi) "Đang suy luận..." else "Chạy thử suy luận độc lập",
+                        text = if (isThinkingAi) "Đang suy luận..." else "Chạy thử suy luận độc lập",
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                     )
