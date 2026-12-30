@@ -34,18 +34,53 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Setup google-services.json
+        env:
+          GOOGLE_SERVICES_SECRET: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -n "${{ secrets.GOOGLE_SERVICES_JSON }}" ]; then
-            echo '${{ secrets.GOOGLE_SERVICES_JSON }}' > app/google-services.json
+          if [ -n "$GOOGLE_SERVICES_SECRET" ]; then
+            printf '%s' "$GOOGLE_SERVICES_SECRET" > app/google-services.json
           elif [ ! -f app/google-services.json ]; then
-            echo '{"project_info":{"project_number":"000000000000","project_id":"offline-placeholder","storage_bucket":"https://appspot.com"},"client":[{"client_info":{"mobilesdk_app_id":"1:000000000000:android:0000000000000000","android_client_info":{"package_name":"com.example"}},"oauth_client":[],"api_key":[{"current_key":"AIzaSyDummyKeyForBuildOnly000000000"}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],"configuration_version":"1"}' > app/google-services.json
+            cat << 'EOF' > app/google-services.json
+          {
+            "project_info": {
+              "project_number": "000000000000",
+              "project_id": "offline-placeholder",
+              "storage_bucket": "https://appspot.com"
+            },
+            "client": [
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:000000000000:android:0000000000000000",
+                  "android_client_info": {
+                    "package_name": "com.example"
+                  }
+                },
+                "oauth_client": [],
+                "api_key": [
+                  {
+                    "current_key": "AIzaSyDummyKeyForBuildOnly000000000"
+                  }
+                ],
+                "services": {
+                  "appinvite_service": {
+                    "other_platform_oauth_client": []
+                  }
+                }
+              }
+            ],
+            "configuration_version": "1"
+          }
+          EOF
           fi
 
-      - name: Restore fixed debug keystore (if set)
-        if: ${{ secrets.DEBUG_KEYSTORE_BASE64 != '' }}
+      - name: Restore fixed debug keystore
+        env:
+          KEYSTORE_SECRET: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          mkdir -p ~/.android
-          echo "${{ secrets.DEBUG_KEYSTORE_BASE64 }}" | base64 -d > ~/.android/debug.keystore
+          if [ -n "$KEYSTORE_SECRET" ]; then
+            mkdir -p ~/.android
+            printf '%s' "$KEYSTORE_SECRET" | base64 -d > ~/.android/debug.keystore
+          fi
 
       - name: Grant execute permission for gradlew
         run: chmod +x ./gradlew
