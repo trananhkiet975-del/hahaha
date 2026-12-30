@@ -27,6 +27,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -94,7 +95,14 @@ class GameAccessibilityService : AccessibilityService() {
         sameStateCount = 0
         loopJob = serviceScope.launch {
             while (isActive && AutoPlayController.state.value.isAutoPlaying) {
-                val nextDelayMs = runSingleAutonomousStep(allowOwnAppSkip = true)
+                val nextDelayMs = try {
+                    runSingleAutonomousStep(allowOwnAppSkip = true)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "Auto step failed", e)
+                    1500L
+                }
                 delay(nextDelayMs.coerceIn(350L, 5000L))
             }
         }
@@ -110,6 +118,7 @@ class GameAccessibilityService : AccessibilityService() {
 
     fun performSingleStepManual() {
         if (stepInFlight) return
+        if (loopJob?.isActive != true) targetPackage = null
         serviceScope.launch {
             runSingleAutonomousStep(allowOwnAppSkip = true)
         }
@@ -201,6 +210,8 @@ class GameAccessibilityService : AccessibilityService() {
         val (w, h) = getScreenSizePx()
         val jitterRef = cfg.jitterPxRef
 
+        lastStableState = null // mỗi thao tác cần khung hình ổn định mới
+
         return when (metrics.state) {
             LegacyGameState.MENU_PLAY_MATCH -> {
                 val x = refX(360f, w)
@@ -248,6 +259,7 @@ class GameAccessibilityService : AccessibilityService() {
                 if (cfg.autoOffPitchLife && handleAutonomousOffPitchLife(cfg)) {
                     return 1150L
                 }
+                if (tryTapSafeMenuNode(cfg.autoRestOnLowEnergyHint)) return 1200L
                 // Ported fallback from Python bot:
                 // tap(360, 1120) -> Second Half / Continue; sleep 0.4s; tap(360, 950) -> Interview / Dialog
                 tapWithJitter(
@@ -651,7 +663,7 @@ class GameAccessibilityService : AccessibilityService() {
     private suspend fun captureAndDetectHsv(): VisionMetrics? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
 
-        val screenshotResult = suspendCancellableCoroutine<ScreenshotResult?> { cont ->
+        val screenshotResult = withTimeoutOrNull(3000L) { suspendCancellableCoroutine<ScreenshotResult?> { cont ->
             try {
                 takeScreenshot(
                     Display.DEFAULT_DISPLAY,
@@ -674,7 +686,7 @@ class GameAccessibilityService : AccessibilityService() {
                 Log.w(TAG, "takeScreenshot threw", e)
                 if (cont.isActive) cont.resume(null)
             }
-        } ?: return null
+        } } ?: return null
 
         return withContext(Dispatchers.Default) {
             val buffer = screenshotResult.hardwareBuffer
@@ -988,7 +1000,7 @@ class GameAccessibilityService : AccessibilityService() {
         gesture: GestureDescription,
         label: String,
         detail: String,
-    ): Boolean = suspendCancellableCoroutine { cont ->
+    ): Boolean = withTimeoutOrNull(4000L) { suspendCancellableCoroutine<Boolean> { cont ->
         if (!isOnTarget()) {
             if (cont.isActive) cont.resume(false)
             return@suspendCancellableCoroutine
@@ -1012,7 +1024,7 @@ class GameAccessibilityService : AccessibilityService() {
             Log.w(TAG, "dispatchGesture rejected by system")
             if (cont.isActive) cont.resume(false)
         }
-    }
+    } } ?: false
 
     private fun dispatchTapAsyncFireForget(x: Float, y: Float, label: String, detail: String) {
         if (!isOnTarget()) return
