@@ -56,6 +56,7 @@ class GameOverlayService : Service() {
     private var ballDotParams: WindowManager.LayoutParams? = null
     private var targetDot: TextView? = null
     private var targetDotParams: WindowManager.LayoutParams? = null
+    private var isDraggingDot = false
     private var lastNotificationStatus: String = ""
 
     override fun onCreate() {
@@ -160,7 +161,7 @@ class GameOverlayService : Service() {
 
         val trophyTag = if (state.config.trophyHunterEnabled) " • 🏆 Săn cúp" else ""
         val status = if (state.isAutoPlaying) {
-            "Đang tự chơi • ${state.config.situation.labelVi}$trophyTag (${state.actionsExecuted} lượt)"
+            "Đang tự chơi • Hợp nhất 1-trong-1$trophyTag (${state.actionsExecuted} lượt)"
         } else {
             "Đang chờ$trophyTag • ${state.lastActionLabel}"
         }
@@ -276,8 +277,8 @@ class GameOverlayService : Service() {
         val singleBtn = makePanelButton("⚡ Chạy 1 lượt ngay", "#1E293B", "#F8FAFC").apply {
             setOnClickListener { AutoPlayController.triggerSingleActionNow() }
         }
-        val sitBtn = makePanelButton("Tình huống: Sút phạt", "#1E293B", "#FFB300").apply {
-            setOnClickListener { AutoPlayController.cycleSituation(this@GameOverlayService) }
+        val sitBtn = makePanelButton("⚡ Hợp nhất 1-trong-1: BẬT", "#1E293B", "#FFB300").apply {
+            setOnClickListener { AutoPlayController.enableUnifiedAllInOne(this@GameOverlayService) }
         }
         val calBtn = makePanelButton("Đặt điểm bóng / góc", "#1E293B", "#2EE59D").apply {
             setOnClickListener {
@@ -408,8 +409,7 @@ class GameOverlayService : Service() {
         statusText?.text = when {
             !state.isAccessibilityConnected -> "Chưa bật Dịch vụ Trợ năng!"
             state.lastDecision != null -> "$trophyPrefix$healthyPrefix[${state.visionMetrics.state.labelVi}]$comboTag$topStatTag$balanceTag$entityTag\n${state.lastDecision.chosenLabel}"
-            state.config.mode == AutoPlayMode.VISION_HSV_BOT -> "$trophyPrefix$healthyPrefix[${state.visionMetrics.state.labelVi}]$comboTag$topStatTag$balanceTag$entityTag\n${state.lastActionLabel} • ${state.actionsExecuted} lượt"
-            else -> "$trophyPrefix$healthyPrefix${state.lastActionLabel}$topStatTag$balanceTag • ${state.actionsExecuted} lượt"
+            else -> "$trophyPrefix$healthyPrefix[${state.visionMetrics.state.labelVi}]$comboTag$topStatTag$balanceTag$entityTag\n${state.lastActionLabel} • ${state.actionsExecuted} lượt"
         }
         togglePlayBtn?.apply {
             if (state.isAutoPlaying) {
@@ -422,7 +422,8 @@ class GameOverlayService : Service() {
                 setTextColor(Color.parseColor("#020617"))
             }
         }
-        situationBtn?.text = "Tình huống: ${state.config.situation.labelVi}"
+        val unifiedReady = state.config.isAllInOneEnabled && state.config.autoOffPitchLife && state.config.autoFastForwardSim
+        situationBtn?.text = if (unifiedReady) "⚡ Hợp nhất 1-trong-1: ĐANG BẬT" else "⚡ Bật lại Hợp nhất 1-trong-1"
         calibratorBtn?.text = if (state.isCalibratorVisible) "Ẩn điểm căn bóng/góc" else "Đặt điểm bóng / góc"
     }
 
@@ -450,14 +451,31 @@ class GameOverlayService : Service() {
                 x = (cfg.ballOriginX * w - dotSize / 2f).toInt()
                 y = (cfg.ballOriginY * h - dotSize / 2f).toInt()
             }
-            attachDotDragListener(dot, p, dotSize) { cx, cy ->
+            attachDotDragListener(dot, p, dotSize, w, h) { cx, cy ->
                 AutoPlayController.updateConfig(this) { c ->
-                    c.copy(ballOriginX = cx / w, ballOriginY = cy / h)
+                    c.copy(
+                        ballOriginX = cx / w,
+                        ballOriginY = cy / h,
+                        calibrationPreset = CalibrationPreset.CUSTOM.name,
+                    )
                 }
             }
             windowManager.addView(dot, p)
             ballDot = dot
             ballDotParams = p
+        } else if (!isDraggingDot) {
+            val dot = ballDot
+            val p = ballDotParams
+            if (dot != null && p != null) {
+                val dotSize = dp(48)
+                val nx = (cfg.ballOriginX * w - dotSize / 2f).toInt().coerceIn(0, (w - dotSize).toInt().coerceAtLeast(0))
+                val ny = (cfg.ballOriginY * h - dotSize / 2f).toInt().coerceIn(0, (h - dotSize).toInt().coerceAtLeast(0))
+                if (p.x != nx || p.y != ny) {
+                    p.x = nx
+                    p.y = ny
+                    safeUpdateLayout(dot, p)
+                }
+            }
         }
         if (targetDot == null) {
             val dotSize = dp(48)
@@ -477,17 +495,34 @@ class GameOverlayService : Service() {
                 PixelFormat.TRANSLUCENT,
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
-                x = (cfg.targetX * w - dotSize / 2f).toInt()
-                y = (cfg.targetY * h - dotSize / 2f).toInt()
+                x = (cfg.targetX * w - dotSize / 2f).toInt().coerceIn(0, (w - dotSize).toInt().coerceAtLeast(0))
+                y = (cfg.targetY * h - dotSize / 2f).toInt().coerceIn(0, (h - dotSize).toInt().coerceAtLeast(0))
             }
-            attachDotDragListener(dot, p, dotSize) { cx, cy ->
+            attachDotDragListener(dot, p, dotSize, w, h) { cx, cy ->
                 AutoPlayController.updateConfig(this) { c ->
-                    c.copy(targetX = cx / w, targetY = cy / h)
+                    c.copy(
+                        targetX = cx / w,
+                        targetY = cy / h,
+                        calibrationPreset = CalibrationPreset.CUSTOM.name,
+                    )
                 }
             }
             windowManager.addView(dot, p)
             targetDot = dot
             targetDotParams = p
+        } else if (!isDraggingDot) {
+            val dot = targetDot
+            val p = targetDotParams
+            if (dot != null && p != null) {
+                val dotSize = dp(48)
+                val nx = (cfg.targetX * w - dotSize / 2f).toInt().coerceIn(0, (w - dotSize).toInt().coerceAtLeast(0))
+                val ny = (cfg.targetY * h - dotSize / 2f).toInt().coerceIn(0, (h - dotSize).toInt().coerceAtLeast(0))
+                if (p.x != nx || p.y != ny) {
+                    p.x = nx
+                    p.y = ny
+                    safeUpdateLayout(dot, p)
+                }
+            }
         }
     }
 
@@ -496,15 +531,20 @@ class GameOverlayService : Service() {
         view: View,
         params: WindowManager.LayoutParams,
         dotSize: Int,
+        screenW: Float,
+        screenH: Float,
         onMoved: (centerX: Float, centerY: Float) -> Unit,
     ) {
         var initX = 0
         var initY = 0
         var rawStartX = 0f
         var rawStartY = 0f
+        val maxX = (screenW - dotSize).toInt().coerceAtLeast(0)
+        val maxY = (screenH - dotSize).toInt().coerceAtLeast(0)
         view.setOnTouchListener { _, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
+                    isDraggingDot = true
                     initX = params.x
                     initY = params.y
                     rawStartX = event.rawX
@@ -512,12 +552,13 @@ class GameOverlayService : Service() {
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    params.x = initX + (event.rawX - rawStartX).toInt()
-                    params.y = initY + (event.rawY - rawStartY).toInt()
+                    params.x = (initX + (event.rawX - rawStartX).toInt()).coerceIn(0, maxX)
+                    params.y = (initY + (event.rawY - rawStartY).toInt()).coerceIn(0, maxY)
                     safeUpdateLayout(view, params)
                     true
                 }
-                MotionEvent.ACTION_UP -> {
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    isDraggingDot = false
                     onMoved(params.x + dotSize / 2f, params.y + dotSize / 2f)
                     true
                 }

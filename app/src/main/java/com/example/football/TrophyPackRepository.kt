@@ -212,9 +212,21 @@ object TrophyPackRepository {
         return parsed
     }
 
+    @Volatile var onChanged: (() -> Unit)? = null
+
     fun getConqueredIds(context: Context): Set<String> {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         return prefs.getStringSet(KEY_CONQUERED, emptySet())?.toSet() ?: emptySet()
+    }
+
+    fun setConqueredIds(context: Context, ids: Set<String>, notifyCloud: Boolean = false) {
+        val allowed = ALL_TROPHIES.map { it.id }.toSet()
+        val sanitized = ids.filter { it in allowed }.toSet()
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putStringSet(KEY_CONQUERED, sanitized)
+            .apply()
+        if (notifyCloud) onChanged?.invoke()
     }
 
     fun toggleConquered(context: Context, trophyId: String): Set<String> {
@@ -226,6 +238,7 @@ object TrophyPackRepository {
             .edit()
             .putStringSet(KEY_CONQUERED, current)
             .apply()
+        onChanged?.invoke()
         return current
     }
 
@@ -234,11 +247,12 @@ object TrophyPackRepository {
         return prefs.getString(KEY_TARGET_CLUB, "rma") ?: "rma"
     }
 
-    fun setTargetClubId(context: Context, clubId: String) {
+    fun setTargetClubId(context: Context, clubId: String, notifyCloud: Boolean = true) {
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_TARGET_CLUB, clubId)
             .apply()
+        if (notifyCloud) onChanged?.invoke()
     }
 
     fun buildExportableReportText(data: FootballLegacyPackData, conquered: Set<String>, targetClubName: String): String {

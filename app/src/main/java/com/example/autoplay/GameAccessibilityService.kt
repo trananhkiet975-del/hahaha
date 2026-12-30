@@ -153,75 +153,68 @@ class GameAccessibilityService : AccessibilityService() {
             }
 
             val cfg = snapshot.config
-            return when (cfg.mode) {
-                AutoPlayMode.VISION_HSV_BOT -> runVisionHsvBotStep(cfg)
-                AutoPlayMode.MENU_ONLY -> {
-                    if (!tryTapSafeMenuNode(cfg.autoRestOnLowEnergyHint)) {
-                        AutoPlayController.recordLog("Đang quét nút...", "Chưa thấy nút Tiếp tục / Chơi trên màn hình", false)
-                    }
-                    cfg.intervalMs
-                }
-                AutoPlayMode.SWIPE_ONLY -> {
-                    dispatchCalibratedFootballGesture(cfg)
-                    cfg.intervalMs
-                }
-                AutoPlayMode.SMART_FULL -> {
-                    val tapped = tryTapSafeMenuNode(cfg.autoRestOnLowEnergyHint)
-                    if (!tapped) {
-                        dispatchCalibratedFootballGesture(cfg)
-                    }
-                    cfg.intervalMs
-                }
-            }
+            return runUnifiedAutoStep(cfg)
         } finally {
             stepInFlight = false
         }
     }
 
     /**
-     * Exact native Android port of the user's FootballLegacyBot Python script:
-     * 720x1280 reference coordinate system scaled dynamically to active display bounds.
+     * Unified 1-in-1 Auto-Play loop: combines HSV state detection, RAM entity vision,
+     * distance-adaptive finishing + pass/shoot balance, smart press-conference/life selection,
+     * safe node clicking, and calibrated gesture fallback with faster reaction timing.
      */
-    private suspend fun runVisionHsvBotStep(cfg: AutoPlayConfig): Long {
+    private suspend fun runUnifiedAutoStep(cfg: AutoPlayConfig): Long {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             // Fallback on Android 7-10 where AccessibilityService.takeScreenshot is unavailable
+            if (cfg.autoOffPitchLife && handleAutonomousOffPitchLife(cfg)) return 950L
             val tapped = tryTapSafeMenuNode(cfg.autoRestOnLowEnergyHint)
             if (!tapped) dispatchCalibratedFootballGesture(cfg)
-            return cfg.intervalMs
+            return cfg.intervalMs.coerceAtMost(1400L)
         }
 
         val metrics = captureAndDetectHsv() ?: run {
-            return max(950L, cfg.intervalMs)
+            // When screenshot is throttled, still check fast off-pitch/menu nodes so bot stays responsive
+            if (cfg.autoOffPitchLife && handleAutonomousOffPitchLife(cfg)) return 850L
+            if (tryTapSafeMenuNode(cfg.autoRestOnLowEnergyHint)) return 900L
+            return max(650L, cfg.intervalMs.coerceAtMost(1100L))
         }
         AutoPlayController.updateVisionMetrics(metrics)
 
-        // Debounce unstable/transition frames to prevent accidental misclicks
+        // Adaptive debounce: fast reaction on clear action/menu states, safer hold on transitions
         if (metrics.state == lastStableState) {
             sameStateCount++
         } else {
             lastStableState = metrics.state
             sameStateCount = 1
         }
-        val requiredStableFrames = if (metrics.state == LegacyGameState.UNKNOWN_TRANSITION) 3 else 2
+        val requiredStableFrames = when (metrics.state) {
+            LegacyGameState.ACTION_SHOOT,
+            LegacyGameState.ACTION_DRIBBLE_OR_PASS,
+            LegacyGameState.MENU_PLAY_MATCH -> 1
+            LegacyGameState.SIMULATION,
+            LegacyGameState.ACTION_BALL_SPIN_OR_CONTINUE -> 1
+            LegacyGameState.UNKNOWN_TRANSITION -> 2
+        }
         if (sameStateCount < requiredStableFrames && AutoPlayController.state.value.isAutoPlaying) {
-            return 420L
+            return 320L
         }
 
         val (w, h) = getScreenSizePx()
         val jitterRef = cfg.jitterPxRef
 
-        lastStableState = null // mỗi thao tác cần khung hình ổn định mới
+        lastStableState = null // mỗi thao tác cần khung hình mới
 
         return when (metrics.state) {
             LegacyGameState.MENU_PLAY_MATCH -> {
                 val x = refX(360f, w)
                 val y = refY(1140f, h)
                 tapWithJitter(x, y, jitterRef, w, h, "[Menu] Bấm PLAY MATCH", "Vùng cam ${pct(metrics.orangePlayRatio)}%")
-                2500L
+                1700L
             }
             LegacyGameState.SIMULATION -> {
                 val now = System.currentTimeMillis()
-                if (cfg.autoFastForwardSim && now - lastSimSpeedTapMs >= 3800L) {
+                if (cfg.autoFastForwardSim && now - lastSimSpeedTapMs >= 3000L) {
                     lastSimSpeedTapMs = now
                     tapWithJitter(
                         refX(605f, w),
@@ -239,29 +232,28 @@ class GameAccessibilityService : AccessibilityService() {
                         false,
                     )
                 }
-                450L
+                380L
             }
             LegacyGameState.ACTION_SHOOT -> {
                 handleShootTwoStage(cfg, metrics, w, h, jitterRef)
-                2000L
+                1550L
             }
             LegacyGameState.ACTION_DRIBBLE_OR_PASS -> {
                 handleDribbleOrPassTwoStage(cfg, w, h, jitterRef, metrics.yellowCircleRatio)
-                1500L
+                1150L
             }
             LegacyGameState.ACTION_BALL_SPIN_OR_CONTINUE -> {
                 val x = refX(360f, w)
                 val y = refY(640f, h)
                 tapWithJitter(x, y, jitterRef, w, h, "Chạm xoáy bóng / Tiếp tục", "Sân xanh ${pct(metrics.greenPitchRatio)}%")
-                600L
+                450L
             }
             LegacyGameState.UNKNOWN_TRANSITION -> {
                 if (cfg.autoOffPitchLife && handleAutonomousOffPitchLife(cfg)) {
-                    return 1150L
+                    return 950L
                 }
-                if (tryTapSafeMenuNode(cfg.autoRestOnLowEnergyHint)) return 1200L
-                // Ported fallback from Python bot:
-                // tap(360, 1120) -> Second Half / Continue; sleep 0.4s; tap(360, 950) -> Interview / Dialog
+                if (tryTapSafeMenuNode(cfg.autoRestOnLowEnergyHint)) return 950L
+                // Ported smart transition fallback
                 tapWithJitter(
                     refX(360f, w),
                     refY(1120f, h),
@@ -271,7 +263,7 @@ class GameAccessibilityService : AccessibilityService() {
                     "Chuyển cảnh: Second Half / Continue",
                     "Tọa độ (360, 1120) theo tỷ lệ",
                 )
-                delay(400L)
+                delay(360L)
                 tapWithJitter(
                     refX(360f, w),
                     refY(950f, h),
@@ -281,7 +273,7 @@ class GameAccessibilityService : AccessibilityService() {
                     "Chuyển cảnh: Phỏng vấn / Hội thoại",
                     "Tọa độ (360, 950) theo tỷ lệ",
                 )
-                800L
+                650L
             }
         }
     }
@@ -331,6 +323,7 @@ class GameAccessibilityService : AccessibilityService() {
             healthyLifestyleOnly = cfg.healthyLifestyleOnly,
             autoStatUpgradeEnabled = cfg.autoStatUpgradeEnabled,
             rankedStatPriorities = rankedPriorities,
+            screenContext = allTexts.joinToString(" | "),
         )
         val chosen = analysis.botDecision ?: return false
         val targetNode = distinctOptions.getOrNull(chosen.chosenIndex)?.second ?: return false
@@ -447,12 +440,28 @@ class GameAccessibilityService : AccessibilityService() {
             if (!ok1) return
 
             if (combo.shouldPassInstead) {
-                AutoPlayController.recordMatchPass(combo.lockerRoomImpact.coerceAtLeast(1))
+                AutoPlayController.recordMatchPass(
+                    lockerImpact = combo.lockerRoomImpact.coerceAtLeast(1),
+                    distanceMeters = combo.distanceMeters,
+                    xGPercent = combo.xGPercent,
+                    label = "${combo.action.shortBadge} • ${combo.cornerLabelVi}",
+                )
             } else if (!combo.shouldDribbleFirst) {
-                AutoPlayController.recordMatchShot(combo.lockerRoomImpact)
+                AutoPlayController.recordMatchShot(
+                    lockerImpact = combo.lockerRoomImpact,
+                    distanceMeters = combo.distanceMeters,
+                    xGPercent = combo.xGPercent,
+                    label = "${combo.action.shortBadge} (${combo.distanceMeters}m)",
+                    distanceBand = combo.distanceBand,
+                )
+            } else {
+                AutoPlayController.recordMatchDribble(
+                    distanceMeters = combo.distanceMeters,
+                    label = "${combo.action.shortBadge} (${combo.distanceMeters}m)",
+                )
             }
 
-            delay(if (combo.shouldDribbleFirst || combo.shouldPassInstead) 480L else 580L)
+            delay(if (combo.shouldDribbleFirst || combo.shouldPassInstead) 430L else 520L)
             if ((!AutoPlayController.state.value.isAutoPlaying && loopJob?.isActive == true) || !isOnTarget()) return
 
             val ballCenterX = refX(360f, w)
@@ -605,7 +614,17 @@ class GameAccessibilityService : AccessibilityService() {
             if (!ok) return
 
             if (combo.shouldPassInstead) {
-                AutoPlayController.recordMatchPass(combo.lockerRoomImpact.coerceAtLeast(1))
+                AutoPlayController.recordMatchPass(
+                    lockerImpact = combo.lockerRoomImpact.coerceAtLeast(1),
+                    distanceMeters = combo.distanceMeters,
+                    xGPercent = combo.xGPercent,
+                    label = "${combo.action.shortBadge} (Vòng vàng)",
+                )
+            } else {
+                AutoPlayController.recordMatchDribble(
+                    distanceMeters = combo.distanceMeters,
+                    label = "${combo.action.shortBadge} (Vòng vàng)",
+                )
             }
 
             delay(480L)

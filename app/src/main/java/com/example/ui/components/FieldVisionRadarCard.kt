@@ -1,6 +1,8 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GpsFixed
@@ -37,6 +40,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -47,12 +53,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,6 +86,8 @@ import com.example.autoplay.FieldEntities
 import com.example.autoplay.FieldEntityPresets
 import com.example.autoplay.FieldTacticalPlanner
 import com.example.autoplay.VisionDemoScenario
+import com.example.football.ShotOutcomeType
+import com.example.football.ShotPhysics3D
 import com.example.ui.theme.CyberAmber
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.EmeraldMint
@@ -92,16 +103,27 @@ import kotlin.math.sin
 
 private val ALL_SCENARIOS = VisionDemoScenario.entries
 
+private enum class UnifiedRadarView(val labelVi: String) {
+    RADAR("Radar 2D"),
+    LAB_3D("Lab 3D Tự Căn"),
+}
+
 @Composable
 fun FieldVisionRadarCard(
     runtime: AutoPlayRuntimeState,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val hasLive = runtime.visionMetrics.entities.anyDetected
+    var activeView by remember { mutableStateOf(UnifiedRadarView.RADAR) }
     var scenarioIndex by remember { mutableIntStateOf(0) }
     var autoCycleEnabled by remember { mutableStateOf(true) }
-    var showAdvanced by remember { mutableStateOf(false) }
+    var autoAim3D by remember { mutableStateOf(true) }
+    var manualAngleDeg by remember { mutableFloatStateOf(0f) }
+    var showFullLab3D by remember { mutableStateOf(false) }
+    val flightProgress = remember { Animatable(0f) }
+    val burstProgress = remember { Animatable(0f) }
 
     val selectedScenario = ALL_SCENARIOS[scenarioIndex % ALL_SCENARIOS.size]
 
@@ -133,6 +155,43 @@ fun FieldVisionRadarCard(
             lastCornerWasRight = null,
             balance = runtime.matchBalance,
         )
+    }
+
+    // Derive real-world keeper & wall X positions (FIFA 7.32m goal width) directly from Radar entities
+    val goalHalfWidthNorm = (activeEntities.goal.width / 2f).coerceAtLeast(0.12f)
+    val liveKeeperX = ((activeEntities.goalkeeper.x - activeEntities.goal.centerX) / goalHalfWidthNorm * 2.8f).coerceIn(-2.8f, 2.8f)
+    val nearestBlocker = activeEntities.opponents.minByOrNull { kotlin.math.abs(it.y - activeEntities.ball.y) }
+    val liveHasWall = comboPlan.distanceMeters >= 15 && nearestBlocker != null
+    val liveWallX = nearestBlocker?.let {
+        ((it.x - activeEntities.goal.centerX) / goalHalfWidthNorm * 2.4f).coerceIn(-2.4f, 2.4f)
+    } ?: 0.4f
+
+    // Integrated 3D auto-aim solver: automatically finds the deadliest top-bins angle, elevation, power & spin
+    val autoSolvedPair = remember(comboPlan.distanceMeters, liveKeeperX, liveWallX, liveHasWall) {
+        ShotPhysics3D.solveDeadliestShot(
+            distanceM = comboPlan.distanceMeters.toFloat(),
+            keeperX = liveKeeperX,
+            wallCenterX = liveWallX,
+            hasWall = liveHasWall,
+        )
+    }
+    val active3DParams = remember(autoSolvedPair, autoAim3D, manualAngleDeg) {
+        if (autoAim3D) autoSolvedPair.first else autoSolvedPair.first.copy(lateralAngleDeg = manualAngleDeg.coerceIn(-24f, 24f))
+    }
+    val active3DResult = remember(active3DParams, autoAim3D, autoSolvedPair) {
+        if (autoAim3D) autoSolvedPair.second else ShotPhysics3D.simulate(active3DParams)
+    }
+
+    fun play3DKick() {
+        scope.launch {
+            flightProgress.snapTo(0.01f)
+            burstProgress.snapTo(0f)
+            val animMs = (active3DResult.flightTimeSec * 820f).toInt().coerceIn(450, 1200)
+            flightProgress.animateTo(1f, animationSpec = tween(animMs, easing = FastOutSlowInEasing))
+            if (active3DResult.outcome == ShotOutcomeType.TOP_BINS_GOLAZO || active3DResult.outcome == ShotOutcomeType.GOAL) {
+                burstProgress.animateTo(1f, animationSpec = tween(720, easing = LinearEasing))
+            }
+        }
     }
 
     var animatePulse by remember { mutableStateOf(false) }
@@ -257,70 +316,23 @@ fun FieldVisionRadarCard(
                             )
                         },
                     )
-                    TextButton(
-                        onClick = { showAdvanced = !showAdvanced },
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("toggle_advanced_radar_options"),
-                    ) {
-                        Text(
-                            text = if (showAdvanced) "Ẩn tùy chỉnh chi tiết" else "Tùy chỉnh chi tiết từng mục",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = ElectricCyan,
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Icon(
-                            imageVector = if (showAdvanced) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                            contentDescription = null,
-                            tint = ElectricCyan,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                    AnimatedVisibility(visible = showAdvanced) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+                    Spacer(Modifier.height(8.dp))
+                    val pillBg = if (allInOneEnabled) EmeraldMint.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.06f)
+                    val pillFg = if (allInOneEnabled) EmeraldMint else MaterialTheme.colorScheme.onSurfaceVariant
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            RadarSwitchRow(
-                                title = "Nhận diện Bóng, Địch, Thủ môn & Gôn",
-                                subtitle = "Quét khung hình cục bộ trong RAM để khóa mục tiêu thực tế",
-                                checked = runtime.config.autoEntityVision,
-                                accent = ElectricCyan,
-                                testTag = "switch_entity_vision",
-                                onCheckedChange = { v ->
-                                    AutoPlayController.updateConfig(context) { it.copy(autoEntityVision = v) }
-                                },
-                            )
-                            RadarSwitchRow(
-                                title = "Rê né địch → Sút xa siêu phẩm",
-                                subtitle = "Tự rê thoát khi bị hậu vệ chắn, sau đó cứa lòng góc chữ A",
-                                checked = runtime.config.autoDribbleLongShotCombo,
-                                accent = EmeraldMint,
-                                testTag = "switch_dribble_long_shot",
-                                onCheckedChange = { v ->
-                                    AutoPlayController.updateConfig(context) { it.copy(autoDribbleLongShotCombo = v) }
-                                },
-                            )
-                            RadarSwitchRow(
-                                title = "Tự đổi cách sút theo khoảng cách",
-                                subtitle = "<11m đặt lòng • 11–17m cứa lòng • 17–24m chữ A • >24m đại bác",
-                                checked = runtime.config.autoDistanceShotStyle,
-                                accent = CyberAmber,
-                                testTag = "switch_distance_shot_style",
-                                onCheckedChange = { v ->
-                                    AutoPlayController.updateConfig(context) { it.copy(autoDistanceShotStyle = v) }
-                                },
-                            )
-                            RadarSwitchRow(
-                                title = "Cân bằng Chuyền / Sút (giữ phòng thay đồ)",
-                                subtitle = "Tự chuyển sang chuyền đồng đội khi sút nhiều",
-                                checked = runtime.config.balancePassShootEnabled,
-                                accent = EmeraldMint,
-                                testTag = "switch_balance_pass_shoot",
-                                onCheckedChange = { v ->
-                                    AutoPlayController.updateConfig(context) { it.copy(balancePassShootEnabled = v) }
-                                },
-                            )
+                            RadarCapabilityPill("Nhận diện thực thể", pillBg, pillFg, Modifier.weight(1f))
+                            RadarCapabilityPill("Rê né → Sút xa", pillBg, pillFg, Modifier.weight(1f))
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            RadarCapabilityPill("Sút theo cự ly", pillBg, pillFg, Modifier.weight(1f))
+                            RadarCapabilityPill("Cân bằng Chuyền/Sút", pillBg, pillFg, Modifier.weight(1f))
                         }
                     }
                 }
@@ -427,21 +439,152 @@ fun FieldVisionRadarCard(
                 }
             }
 
-            // Tactical Vision Radar Canvas (tap to preview next integrated phase when waiting for game)
-            FieldVisionRadarCanvas(
-                entities = activeEntities,
-                plan = comboPlan,
-                pulse = pulseProgress,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(220.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .border(1.dp, ElectricCyan.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                    .clickable(enabled = !hasLive) {
-                        scenarioIndex = (scenarioIndex + 1) % ALL_SCENARIOS.size
+            // Integrated Radar 2D / Lab 3D Segmented Toggle
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                UnifiedRadarView.entries.forEachIndexed { idx, view ->
+                    SegmentedButton(
+                        selected = activeView == view,
+                        onClick = { activeView = view },
+                        shape = SegmentedButtonDefaults.itemShape(idx, UnifiedRadarView.entries.size),
+                        modifier = Modifier.testTag("radar_view_${view.name.lowercase()}"),
+                    ) {
+                        Text(view.labelVi, maxLines = 1, style = MaterialTheme.typography.labelLarge)
                     }
-                    .testTag("radar_unified_canvas"),
-            )
+                }
+            }
+
+            if (activeView == UnifiedRadarView.RADAR) {
+                // Tactical Vision Radar Canvas (tap to preview next integrated phase when waiting for game)
+                FieldVisionRadarCanvas(
+                    entities = activeEntities,
+                    plan = comboPlan,
+                    pulse = pulseProgress,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(220.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .border(1.dp, ElectricCyan.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                        .clickable(enabled = !hasLive) {
+                            scenarioIndex = (scenarioIndex + 1) % ALL_SCENARIOS.size
+                        }
+                        .testTag("radar_unified_canvas"),
+                )
+            } else {
+                // Integrated Lab 3D Auto-Aim Viewport driven live by Radar distance, keeper & blocker wall
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Goal3DSimulatorCanvas(
+                        params = active3DParams,
+                        result = active3DResult,
+                        animationProgress = flightProgress.value,
+                        burstProgress = burstProgress.value,
+                        onTapAimAngle = { newAngle ->
+                            autoAim3D = false
+                            manualAngleDeg = newAngle
+                            play3DKick()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(225.dp),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = {
+                                autoAim3D = true
+                                play3DKick()
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (autoAim3D) CyberAmber else SurfaceElevated,
+                                contentColor = if (autoAim3D) Color(0xFF020617) else CyberAmber,
+                            ),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("btn_auto_aim_top_bins"),
+                        ) {
+                            Icon(Icons.Filled.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Tự căn góc hiểm", fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { play3DKick() },
+                            modifier = Modifier.height(48.dp).testTag("btn_fire_3d_preview"),
+                        ) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Bắn thử", maxLines = 1)
+                        }
+                    }
+                    Surface(
+                        color = SurfaceElevated,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "${active3DParams.style.labelVi} • ${active3DResult.outcome.labelVi}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (active3DResult.outcome == ShotOutcomeType.TOP_BINS_GOLAZO) CyberAmber else EmeraldMint,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = if (autoAim3D) "AUTO" else "TAY",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ElectricCyan,
+                                )
+                            }
+                            Text(
+                                text = "Góc ${active3DParams.lateralAngleDeg.roundToInt()}° / Nâng ${active3DParams.elevationDeg.roundToInt()}° • Lực ${active3DParams.powerPercent}% (${active3DResult.speedKmh} km/h) • xG ${active3DResult.xgPercent}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = active3DResult.adviceVi,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    TextButton(
+                        onClick = { showFullLab3D = !showFullLab3D },
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("toggle_full_lab_3d"),
+                    ) {
+                        Text(
+                            text = if (showFullLab3D) "Ẩn bảng chỉnh tay Lab 3D" else "Mở chỉnh tay Lab 3D chi tiết",
+                            color = ElectricCyan,
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            imageVector = if (showFullLab3D) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = null,
+                            tint = ElectricCyan,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    AnimatedVisibility(visible = showFullLab3D) {
+                        ShotLab3DPanel(
+                            onSyncToAutoPlay = { powerPct, curvePct, label ->
+                                AutoPlayController.updateConfig(context) { cfg ->
+                                    cfg.copy(
+                                        powerPercent = powerPct.coerceIn(40, 100),
+                                        curvePercent = curvePct.coerceIn(-95, 95),
+                                        enableSpinSwipe = true,
+                                    )
+                                }
+                                AutoPlayController.recordLog("Đồng bộ Lab 3D", "$label • Lực $powerPct% • Xoáy $curvePct%", false)
+                            },
+                        )
+                    }
+                }
+            }
 
             // Locker Room Pass/Shoot Balance Panel
             LockerRoomBalancePanel(
@@ -537,18 +680,19 @@ fun FieldVisionRadarCard(
                 }
             }
 
-            // Apply optimal parameters to bot
+            // Apply optimal parameters (unified 1-in-1 + auto-solved 3D top-bins angle/power/spin) to bot
             Button(
                 onClick = {
+                    val spinFrom3D = (-active3DParams.impactX * 95f).roundToInt().coerceIn(-95, 95)
+                    val aimNormX = (0.50f + (active3DParams.lateralAngleDeg / 24f) * 0.28f).coerceIn(0.18f, 0.82f)
                     val targetPower = when {
                         comboPlan.shouldPassInstead -> runtime.config.powerPercent
-                        comboPlan.shouldDribbleFirst -> 86
-                        else -> comboPlan.powerPercent
+                        comboPlan.shouldDribbleFirst -> maxOf(84, active3DParams.powerPercent)
+                        else -> active3DParams.powerPercent
                     }
                     val targetSpin = when {
                         comboPlan.shouldPassInstead -> runtime.config.curvePercent
-                        comboPlan.shouldDribbleFirst -> 76
-                        else -> comboPlan.spinPercent
+                        else -> spinFrom3D
                     }
                     AutoPlayController.updateConfig(context) { cfg ->
                         cfg.copy(
@@ -559,12 +703,13 @@ fun FieldVisionRadarCard(
                             enableSpinSwipe = true,
                             powerPercent = targetPower.coerceIn(40, 100),
                             curvePercent = targetSpin.coerceIn(-95, 95),
+                            targetX = aimNormX,
                         )
                     }
                     AutoPlayController.recordComboPlan(comboPlan)
                     AutoPlayController.recordLog(
-                        if (comboPlan.shouldPassInstead) "Áp dụng Chuyền phối hợp" else "Áp dụng Sút theo cự ly",
-                        "${comboPlan.action.shortBadge} (~${comboPlan.distanceMeters}m) • Lực $targetPower% • Xoáy $targetSpin%",
+                        if (comboPlan.shouldPassInstead) "Áp dụng Chuyền phối hợp" else "Đồng bộ 3D góc hiểm",
+                        "${active3DParams.style.labelVi} (${comboPlan.distanceMeters}m) • Góc ${active3DParams.lateralAngleDeg.roundToInt()}° • Lực $targetPower% • Xoáy $targetSpin%",
                         false,
                     )
                 },
@@ -581,9 +726,9 @@ fun FieldVisionRadarCard(
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = if (allInOneEnabled) {
-                        "Đồng bộ Tất cả 1-trong-1 (${comboPlan.action.shortBadge} • ${comboPlan.distanceMeters}m)"
+                        "Đồng bộ 1-trong-1 + 3D (${active3DParams.lateralAngleDeg.roundToInt()}° • ${active3DParams.powerPercent}%)"
                     } else {
-                        "Bật Hợp Nhất 1-trong-1 vào Bot"
+                        "Bật Hợp Nhất 1-trong-1 + 3D vào Bot"
                     },
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -875,6 +1020,30 @@ private fun RadarKpiBox(label: String, value: String, color: Color, modifier: Mo
             Text(value, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
             Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
+    }
+}
+
+@Composable
+private fun RadarCapabilityPill(
+    label: String,
+    backgroundColor: Color,
+    contentColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = backgroundColor,
+        shape = RoundedCornerShape(8.dp),
+        modifier = modifier,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = contentColor,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+        )
     }
 }
 

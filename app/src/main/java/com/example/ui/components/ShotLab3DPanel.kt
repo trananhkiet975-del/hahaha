@@ -68,6 +68,7 @@ import com.example.ui.theme.SignalCoral
 import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.SurfaceSlate
 import kotlinx.coroutines.launch
+import java.util.Locale
 import kotlin.math.roundToInt
 
 private enum class LabSliderTab(val labelVi: String) {
@@ -332,7 +333,7 @@ fun ShotLab3DPanel(
                         LabSlider("Cự ly tới khung thành", "${params.distanceM.roundToInt()} m", params.distanceM, 11f..30f, ElectricCyan) {
                             params = params.copy(distanceM = it)
                         }
-                        LabSlider("Vị trí thủ môn", String.format("%.1f m", params.keeperX), params.keeperX, -2.8f..2.8f, CyberAmber) {
+                        LabSlider("Vị trí thủ môn", String.format(Locale.getDefault(), "%.1f m", params.keeperX), params.keeperX, -2.8f..2.8f, CyberAmber) {
                             params = params.copy(keeperX = it)
                         }
                         Row(

@@ -119,7 +119,7 @@ data class AutomationRule(
         "id" to id.ifBlank { "rule_${System.nanoTime()}" },
         "name" to name.take(60),
         "trigger" to triggerEnum().name,
-        "conditionValue" to conditionValue.coerceIn(0.0, 1.0),
+        "conditionValue" to (if (conditionValue.isFinite()) conditionValue else 0.25).coerceIn(0.0, 1.0),
         "action" to actionEnum().name,
         "priority" to priority.coerceIn(1L, 100L),
         "cooldownMs" to cooldownMs.coerceIn(0L, 5000L),
@@ -144,7 +144,7 @@ data class VisualElement(
         "label" to label.take(60),
         "category" to categoryEnum().name,
         "colorHex" to sanitizeHex(colorHex, "#00E5FF"),
-        "confidence" to confidence.coerceIn(0.0, 1.0),
+        "confidence" to (if (confidence.isFinite()) confidence else 0.85).coerceIn(0.0, 1.0),
         "frameTimestampMs" to frameTimestampMs.coerceAtLeast(0L),
         "description" to description.take(180),
     )

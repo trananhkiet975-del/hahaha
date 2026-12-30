@@ -69,8 +69,10 @@ private enum class AnalysisCase(val labelVi: String, val options: List<String>) 
     PRESS_CONFERENCE(
         "Họp báo",
         listOf(
-            "Trả lời khiêm tốn & cảm ơn đồng đội",
+            "Khiêm tốn, cảm ơn đồng đội & tin tưởng HLV",
             "Khen ngợi tinh thần người hâm mộ",
+            "Không bình luận",
+            "Chỉ trích trọng tài không công bằng",
             "Cãi lệnh HLV trước truyền thông",
             "Đổ lỗi cho hàng phòng ngự",
         ),
@@ -158,6 +160,7 @@ fun ScenarioAutoAnalyzerCard(runtime: AutoPlayRuntimeState) {
             healthyLifestyleOnly = cfg.healthyLifestyleOnly,
             autoStatUpgradeEnabled = cfg.autoStatUpgradeEnabled,
             rankedStatPriorities = rankedPriorities,
+            screenContext = if (activeCase == AnalysisCase.PRESS_CONFERENCE) "Họp báo sau trận đấu • Press conference" else "",
         )
     }
 

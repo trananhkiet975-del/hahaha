@@ -146,16 +146,17 @@ object AutonomousDecisionBrain {
         lastCornerWasRight: Boolean?,
         isYellowDribbleSignal: Boolean = false,
     ): SmartShotPlan {
-        val chosenMode = when (config.situation) {
-            MatchSituationType.AUTO_MIXED -> when {
-                isYellowDribbleSignal -> MatchSituationType.DRIBBLE
-                metrics.openGoalSide != OpenGoalSide.BALANCED && abs(metrics.goalRightGreenRatio - metrics.goalLeftGreenRatio) >= 0.12f ->
-                    MatchSituationType.FREE_KICK
-                metrics.redCircleRatio >= 0.045f -> MatchSituationType.PENALTY
-                metrics.greenPitchRatio >= 0.55f -> MatchSituationType.OPEN_PLAY_SHOT
-                else -> MatchSituationType.VOLLEY
-            }
-            else -> config.situation
+        // Unified 1-in-1 finishing selector: automatically picks the ideal finish technique
+        // from live HSV ring intensity, pitch openness, and player energy/form.
+        val openDiff = abs(metrics.goalRightGreenRatio - metrics.goalLeftGreenRatio)
+        val chosenMode = when {
+            isYellowDribbleSignal -> MatchSituationType.DRIBBLE
+            config.situation != MatchSituationType.AUTO_MIXED -> config.situation
+            metrics.redCircleRatio >= 0.052f -> MatchSituationType.PENALTY
+            metrics.openGoalSide != OpenGoalSide.BALANCED && openDiff >= 0.11f -> MatchSituationType.FREE_KICK
+            metrics.greenPitchRatio >= 0.56f && profile.energy >= 45 -> MatchSituationType.OPEN_PLAY_SHOT
+            metrics.greenPitchRatio in 0.34f..0.55f -> MatchSituationType.VOLLEY
+            else -> MatchSituationType.OPEN_PLAY_SHOT
         }
 
         val chooseRight = when (metrics.openGoalSide) {
@@ -257,6 +258,7 @@ object AutonomousDecisionBrain {
         healthyLifestyleOnly: Boolean = true,
         autoStatUpgradeEnabled: Boolean = true,
         rankedStatPriorities: List<PlayerStatAttribute> = emptyList(),
+        screenContext: String = "",
     ): FullScenarioAnalysis {
         if (optionLabels.isEmpty()) {
             return FullScenarioAnalysis(emptyList(), null, null)
@@ -273,6 +275,7 @@ object AutonomousDecisionBrain {
                 healthyLifestyleOnly = healthyLifestyleOnly,
             )
         }
+        val isPressConference = isPressConferenceContext(screenContext, optionLabels)
         val rawItems = optionLabels.mapIndexed { idx, raw ->
             analyzeSingleOption(
                 index = idx,
@@ -285,6 +288,7 @@ object AutonomousDecisionBrain {
                 healthyLifestyleOnly = healthyLifestyleOnly,
                 autoStatUpgradeEnabled = autoStatUpgradeEnabled,
                 rankedStatPriorities = effectivePriorities,
+                isPressConference = isPressConference,
             )
         }
         val bestRaw = rawItems
@@ -321,6 +325,7 @@ object AutonomousDecisionBrain {
         healthyLifestyleOnly: Boolean = true,
         autoStatUpgradeEnabled: Boolean = true,
         rankedStatPriorities: List<PlayerStatAttribute> = emptyList(),
+        screenContext: String = "",
     ): BotDecision? {
         return analyzeAllOptions(
             optionLabels = optionLabels,
@@ -333,7 +338,29 @@ object AutonomousDecisionBrain {
             healthyLifestyleOnly = healthyLifestyleOnly,
             autoStatUpgradeEnabled = autoStatUpgradeEnabled,
             rankedStatPriorities = rankedStatPriorities,
+            screenContext = screenContext,
         ).botDecision
+    }
+
+    private fun isPressConferenceContext(screenContext: String, optionLabels: List<String>): Boolean {
+        val ctxLower = screenContext.lowercase()
+        if (hasAny(
+                ctxLower,
+                "press conference", "họp báo", "interview", "phỏng vấn",
+                "reporter", "phóng viên", "journalist", "nhà báo",
+                "post-match", "sau trận", "pre-match", "trước trận",
+                "truyền thông", "media", "what do you think", "bạn nghĩ sao",
+            )
+        ) {
+            return true
+        }
+        val combined = optionLabels.joinToString(" ").lowercase()
+        val interviewSignals = listOf(
+            "khiêm tốn", "humble", "đổ lỗi", "blame", "cãi", "argue",
+            "trọng tài", "referee", "tự hào", "cảm ơn đồng đội", "khen ngợi",
+            "tôn trọng", "người hâm mộ", "không bình luận", "no comment",
+        ).count { combined.contains(it) }
+        return interviewSignals >= 2
     }
 
     private fun analyzeSingleOption(
@@ -347,6 +374,7 @@ object AutonomousDecisionBrain {
         healthyLifestyleOnly: Boolean,
         autoStatUpgradeEnabled: Boolean,
         rankedStatPriorities: List<PlayerStatAttribute>,
+        isPressConference: Boolean = false,
     ): ScenarioAnalysisItem {
         val text = rawLabel.lowercase().trim()
 
@@ -427,38 +455,111 @@ object AutonomousDecisionBrain {
             return ScenarioAnalysisItem(index, rawLabel, OptionCategory.LIFESTYLE_LUXURY, benefit, harm, benefit - harm, reason)
         }
 
-        // 3. Risky / Arrogant / Conflict dialogue (high relationship harm)
-        if (hasAny(text, "argue", "cãi", "blame", "đổ lỗi", "skip training", "bỏ tập", "insult", "xúc phạm", "boast", "kiêu ngạo", "phàn nàn", "complain", "demand trade", "phá hợp đồng", "từ chối")) {
-            val benefit = 8
-            val harm = 94
+        // 3. Risky / Arrogant / Conflict / Press-Conference Trap Dialogue (high relationship harm)
+        val hasNegatedConflict = hasAny(
+            text,
+            "không chỉ trích", "không đổ lỗi", "không cãi", "không phàn nàn",
+            "don't blame", "never blame", "won't argue", "no excuse", "không viện cớ",
+        )
+        val isEgoOrScandal = hasAny(
+            text,
+            "argue", "cãi", "blame", "đổ lỗi", "skip training", "bỏ tập",
+            "insult", "xúc phạm", "boast", "kiêu ngạo", "arrogant", "ngạo mạn",
+            "tự mãn", "một mình tôi", "tôi gánh", "all me", "i carried",
+            "better than", "giỏi hơn", "phàn nàn", "complain", "criticize", "chỉ trích",
+            "demand trade", "phá hợp đồng", "từ chối", "chiến thuật tệ", "bad tactics",
+            "trọng tài", "referee", "unfair", "không công bằng", "thất vọng về đồng đội",
+            "disappointed in team", "phải cho tôi đá chính", "should start me",
+            "rời đội", "leave club", "bỏ về", "walk out", "tức giận", "angry",
+        )
+        if (isEgoOrScandal && !hasNegatedConflict) {
+            val isSevereScandal = hasAny(text, "cãi", "argue", "đổ lỗi", "blame", "xúc phạm", "insult", "phá hợp đồng", "bỏ về", "walk out", "bỏ tập", "skip training")
+            val benefit = if (isPressConference) 4 else 8
+            val harm = if (isSevereScandal) 114 else 94
             return ScenarioAnalysisItem(
                 index, rawLabel, OptionCategory.RISKY_NEGATIVE,
                 benefit, harm, benefit - harm,
-                "Tác hại lớn: giảm mạnh uy tín HLV, đồng đội & nguy cơ dự bị",
+                if (isPressConference) {
+                    "Bẫy họp báo: gây mất uy tín HLV, rạn nứt phòng thay đồ & bị truyền thông soi"
+                } else {
+                    "Tác hại lớn: giảm mạnh uy tín HLV, đồng đội & nguy cơ dự bị"
+                },
             )
         }
 
-        // 4. Positive Interviews & Relationships (high net value, tiny harm)
-        if (hasAny(text, "team", "đồng đội", "humble", "khiêm tốn", "respect", "tôn trọng", "coach", "hlv", "thank", "cảm ơn", "fans", "người hâm mộ", "cổ động viên", "hard work", "cố gắng", "support", "ủng hộ", "praise", "khen", "mentor", "học hỏi", "interview", "họp báo", "gia đình", "family")) {
-            var benefit = 80
-            val harm = 5
+        // 3b. Neutral evasive press-conference response ("No comment") — safe fallback, lower upside
+        if (isPressConference && hasAny(text, "no comment", "không bình luận", "im lặng", "lảng tránh", "pass question", "từ chối trả lời")) {
+            return ScenarioAnalysisItem(
+                index, rawLabel, OptionCategory.CONTINUE_NEUTRAL,
+                benefitScore = 38, harmScore = 18, netScore = 20,
+                reasonVi = "An toàn tạm thời nhưng bỏ lỡ cơ hội cộng điểm HLV/đồng đội/fan",
+            )
+        }
+
+        // 4. Positive Interviews, Press Conferences & Multi-Axis Relationships
+        val hitTeam = hasAny(text, "team", "đồng đội", "teammate", "together", "cùng nhau", "tập thể", "support", "ủng hộ", "team first", "đội bóng lên trên", "phòng thay đồ")
+        val hitCoach = hasAny(text, "coach", "hlv", "manager", "boss", "thầy", "chiến thuật tốt", "tin tưởng hlv", "trust coach", "trust the manager", "nghe theo")
+        val hitHumble = hasAny(text, "humble", "khiêm tốn", "hard work", "cố gắng", "nỗ lực", "work harder", "improve", "cải thiện", "focus", "tập trung", "next game", "trận tới", "learn", "học hỏi", "mentor", "responsibility", "nhận trách nhiệm", "xin lỗi", "apologize", "đôi chân trên mặt đất")
+        val hitFans = hasAny(text, "fan", "người hâm mộ", "cổ động viên", "supporters", "khán giả", "grateful", "biết ơn", "thank", "cảm ơn")
+        val hitMedia = hasAny(text, "respect", "tôn trọng", "praise", "khen", "interview", "họp báo", "gia đình", "family", "positive", "tích cực", "calm", "bình tĩnh", "fair", "công bằng", "đối thủ", "opponent")
+        val negatedRespect = hasAny(text, "không tôn trọng", "don't respect", "disrespect", "thiếu tôn trọng", "không cảm ơn", "không tập trung")
+        val positiveAxes = listOf(hitTeam, hitCoach, hitHumble, hitFans, hitMedia).count { it }
+
+        if (positiveAxes > 0 && !negatedRespect) {
+            var benefit = if (isPressConference) 72 else 68
+            val harm = when {
+                positiveAxes >= 2 -> 2
+                hitHumble -> 3
+                else -> 5
+            }
             val boostReasons = mutableListOf<String>()
-            if (profile.morale < 60) {
+
+            if (hitTeam) {
+                benefit += if (profile.teammateBond < 78) 28 else 20
+                boostReasons += if (profile.teammateBond < 78) "tăng mạnh gắn kết phòng thay đồ" else "củng cố tinh thần đồng đội"
+            }
+            if (hitCoach) {
+                benefit += if (profile.coachTrust < 75) 28 else 18
+                boostReasons += if (profile.coachTrust < 75) "lấy lại niềm tin HLV" else "giữ uy tín với HLV"
+            }
+            if (hitHumble) {
                 benefit += 20
+                boostReasons += "khiêm tốn & chuyên nghiệp"
+            }
+            if (hitFans) {
+                benefit += if (profile.fanLove < 78) 20 else 14
+                boostReasons += "ghi điểm với người hâm mộ"
+            }
+            if (hitMedia) {
+                benefit += if (profile.mediaRating < 72) 18 else 12
+                if (boostReasons.size < 2) boostReasons += "đối đáp báo chí khéo léo"
+            }
+            if (positiveAxes >= 2) {
+                benefit += (positiveAxes - 1) * 14
+                boostReasons += "đa lợi ích ($positiveAxes mặt)"
+            }
+            if (profile.morale < 65) {
+                benefit += 16
                 boostReasons += "kéo Morale (${profile.morale}%)"
             }
-            if (weakRelVal < 55) {
-                val targetsWeak = (weakRelName == "HLV" && hasAny(text, "coach", "hlv", "respect", "hard work", "cố gắng")) ||
-                    (weakRelName == "Đồng đội" && hasAny(text, "team", "đồng đội", "support", "ủng hộ")) ||
-                    (weakRelName == "Người hâm mộ" && hasAny(text, "fan", "hâm mộ", "cổ động", "thank", "cảm ơn")) ||
-                    (weakRelName == "Truyền thông" && hasAny(text, "humble", "khiêm tốn", "interview", "họp báo", "praise"))
+            if (weakRelVal < 70) {
+                val targetsWeak = (weakRelName == "HLV" && (hitCoach || hitHumble)) ||
+                    (weakRelName == "Đồng đội" && hitTeam) ||
+                    (weakRelName == "Người hâm mộ" && hitFans) ||
+                    (weakRelName == "Truyền thông" && (hitHumble || hitMedia))
                 if (targetsWeak) {
-                    benefit += 32
-                    boostReasons += "cứu quan hệ thấp nhất ($weakRelName $weakRelVal%)"
+                    benefit += 26
+                    boostReasons += "cứu chỉ số thấp nhất ($weakRelName $weakRelVal%)"
                 }
             }
-            val reason = if (boostReasons.isEmpty()) "An toàn, tăng điểm uy tín HLV/đồng đội/fan" else boostReasons.joinToString(", ")
-            return ScenarioAnalysisItem(index, rawLabel, OptionCategory.RELATIONSHIP_INTERVIEW, benefit, harm, benefit - harm, reason)
+            if (hasNegatedConflict) {
+                benefit += 10
+                boostReasons += "né bẫy tranh cãi"
+            }
+
+            val prefix = if (isPressConference && positiveAxes >= 2) "Họp báo tối ưu: " else ""
+            val reason = prefix + boostReasons.distinct().joinToString(", ")
+            return ScenarioAnalysisItem(index, rawLabel, OptionCategory.RELATIONSHIP_INTERVIEW, benefit.coerceAtMost(160), harm, benefit.coerceAtMost(160) - harm, reason)
         }
 
         // 5. Smart Value Lifestyle (House / Pet / Healthy living)

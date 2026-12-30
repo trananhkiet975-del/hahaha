@@ -42,6 +42,7 @@ import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.EmeraldMint
 import com.example.ui.theme.OutlineSubtle
 import com.example.ui.theme.SignalCoral
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -500,7 +501,7 @@ fun Goal3DSimulatorCanvas(
                 .border(1.dp, OutlineSubtle.copy(alpha = 0.55f), RoundedCornerShape(10.dp)),
         ) {
             Text(
-                text = "${params.distanceM.toInt()}m • ${result.speedKmh} km/h • Cong ${String.format("%.1f", result.curveMeters)}m",
+                text = "${params.distanceM.toInt()}m • ${result.speedKmh} km/h • Cong ${String.format(Locale.getDefault(), "%.1f", result.curveMeters)}m",
                 style = MaterialTheme.typography.labelSmall,
                 color = Color.White,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -538,7 +539,7 @@ fun Goal3DSimulatorCanvas(
                 modifier = Modifier.border(1.dp, OutlineSubtle.copy(alpha = 0.45f), RoundedCornerShape(8.dp)),
             ) {
                 Text(
-                    text = "Đỉnh ${String.format("%.1f", apexHeightM)}m • ${String.format("%.2f", result.flightTimeSec)}s",
+                    text = "Đỉnh ${String.format(Locale.getDefault(), "%.1f", apexHeightM)}m • ${String.format(Locale.getDefault(), "%.2f", result.flightTimeSec)}s",
                     style = MaterialTheme.typography.labelSmall,
                     color = ElectricCyan,
                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),

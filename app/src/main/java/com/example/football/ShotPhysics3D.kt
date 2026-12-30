@@ -1,5 +1,6 @@
 package com.example.football
 
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -267,6 +268,87 @@ object ShotPhysics3D {
         return bestParams
     }
 
+    /**
+     * Evaluates all 5 shooting styles at the exact live/radar distance, keeper position,
+     * and defender wall position, then runs fine-grain refinement around the winning shot
+     * to lock onto the most unsaveable, highest-xG top-bins corner possible.
+     */
+    fun solveDeadliestShot(
+        distanceM: Float,
+        keeperX: Float,
+        wallCenterX: Float = 0.4f,
+        hasWall: Boolean = distanceM >= 16f,
+    ): Pair<ShotParams3D, ShotSimulationResult> {
+        val clampedDist = distanceM.coerceIn(9f, 34f)
+        val clampedKeeper = keeperX.coerceIn(-2.8f, 2.8f)
+        val clampedWall = wallCenterX.coerceIn(-2.4f, 2.4f)
+        val seedBase = ShotParams3D(
+            distanceM = clampedDist,
+            keeperX = clampedKeeper,
+            wallCenterX = clampedWall,
+            hasWall = hasWall,
+        )
+        val candidates = if (clampedDist < 12.5f) {
+            listOf(ShotStyle3D.FINESSE, ShotStyle3D.POWER_TOP_BINS, ShotStyle3D.PANENKA_CHIP)
+        } else if (clampedDist < 22f) {
+            listOf(ShotStyle3D.FINESSE, ShotStyle3D.TRIVELA, ShotStyle3D.POWER_TOP_BINS)
+        } else {
+            listOf(ShotStyle3D.TRIVELA, ShotStyle3D.KNUCKLE, ShotStyle3D.POWER_TOP_BINS, ShotStyle3D.FINESSE)
+        }
+
+        var bestParams = solveOptimalShot(seedBase.copy(style = candidates.first()))
+        var bestResult = simulate(bestParams)
+        var bestScore = scoreDeadliness(bestResult)
+
+        for (style in candidates) {
+            val rough = solveOptimalShot(
+                seedBase.copy(
+                    style = style,
+                    powerPercent = style.defaultPower,
+                    elevationDeg = style.defaultElevationDeg,
+                    impactX = style.defaultImpactX,
+                    impactY = style.defaultImpactY,
+                ),
+            )
+            // Fine-grain local sweep around rough optimum for razor-sharp corner placement
+            val angOffsets = listOf(-2.0f, -1.0f, 0f, 1.0f, 2.0f)
+            val elOffsets = listOf(-1.5f, 0f, 1.5f)
+            val pwOffsets = listOf(-3, 0, 3)
+            for (da in angOffsets) {
+                for (de in elOffsets) {
+                    for (dp in pwOffsets) {
+                        val refined = rough.copy(
+                            lateralAngleDeg = (rough.lateralAngleDeg + da).coerceIn(-24f, 24f),
+                            elevationDeg = (rough.elevationDeg + de).coerceIn(5f, 38f),
+                            powerPercent = (rough.powerPercent + dp).coerceIn(45, 100),
+                        )
+                        val res = simulate(refined)
+                        val sc = scoreDeadliness(res)
+                        if (sc > bestScore) {
+                            bestScore = sc
+                            bestParams = refined
+                            bestResult = res
+                        }
+                    }
+                }
+            }
+        }
+        return bestParams to bestResult
+    }
+
+    private fun scoreDeadliness(res: ShotSimulationResult): Float {
+        val gp = res.goalCrossPoint
+        val cornerBonus = if (gp != null) (abs(gp.x) * 8f + gp.y * 10f) else 0f
+        return when (res.outcome) {
+            ShotOutcomeType.TOP_BINS_GOLAZO -> 260f + res.xgPercent * 1.6f + res.spectacleScore * 0.9f + cornerBonus
+            ShotOutcomeType.GOAL -> 120f + res.xgPercent * 1.3f + res.spectacleScore * 0.55f + cornerBonus * 0.5f
+            ShotOutcomeType.CROSSBAR_POST -> 40f + res.xgPercent * 0.3f
+            ShotOutcomeType.SAVED -> 20f
+            ShotOutcomeType.WALL_BLOCKED -> 5f
+            ShotOutcomeType.MISSED -> 0f
+        }
+    }
+
     private fun computeXg(
         outcome: ShotOutcomeType,
         gp: Vec3?,
@@ -314,9 +396,9 @@ object ShotPhysics3D {
         val sideText = if (params.impactX > 0.15f) "mép phải (xoáy trái)" else if (params.impactX < -0.15f) "mép trái (xoáy phải)" else "tâm bóng"
         return when (outcome) {
             ShotOutcomeType.TOP_BINS_GOLAZO ->
-                "Hoàn hảo! Chạm $sideText, lực ${params.powerPercent}% ($speedKmh km/h), cong ${String.format("%.1f", curveM)}m găm thẳng góc chữ A!"
+                "Hoàn hảo! Chạm $sideText, lực ${params.powerPercent}% ($speedKmh km/h), cong ${String.format(Locale.getDefault(), "%.1f", curveM)}m găm thẳng góc chữ A!"
             ShotOutcomeType.GOAL ->
-                "Bóng vào lưới (${speedKmh} km/h, cong ${String.format("%.1f", curveM)}m). Tăng nhẹ góc nâng 1–2° để hướng góc chữ A bùng nổ hơn."
+                "Bóng vào lưới (${speedKmh} km/h, cong ${String.format(Locale.getDefault(), "%.1f", curveM)}m). Tăng nhẹ góc nâng 1–2° để hướng góc chữ A bùng nổ hơn."
             ShotOutcomeType.WALL_BLOCKED ->
                 "Đang đụng hàng rào! Tăng góc nâng +3° hoặc đặt điểm chạm mép ngoài để xoáy vòng qua rào."
             ShotOutcomeType.SAVED ->

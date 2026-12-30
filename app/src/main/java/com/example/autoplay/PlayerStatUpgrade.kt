@@ -26,7 +26,7 @@ enum class PlayerStatAttribute(
     FINISHING(
         "FIN",
         "Dứt điểm",
-        listOf("finish", "dứt điểm", "shooting", "sút bóng", "accuracy", "chính xác", "composer", "composure"),
+        listOf("finish", "dứt điểm", "shooting", "sút bóng", "accuracy", "chính xác", "composure"),
     ),
     SHOT_POWER(
         "POW",
@@ -162,12 +162,14 @@ data class PlayerStatProfile(
     fun withIncrement(attr: PlayerStatAttribute, delta: Int = 1, consumePoint: Boolean = true): PlayerStatProfile {
         val current = getLevel(attr)
         if (current >= 99) return this
-        if (consumePoint && availablePoints <= 0) return this
+        val requested = delta.coerceAtLeast(1)
+        val step = if (consumePoint) minOf(requested, availablePoints) else requested
+        if (step <= 0) return this
         val nextMap = values.toMutableMap()
-        nextMap[attr] = (current + delta).coerceIn(40, 99)
+        nextMap[attr] = (current + step).coerceIn(40, 99)
         return copy(
             values = nextMap,
-            availablePoints = if (consumePoint) (availablePoints - 1).coerceAtLeast(0) else availablePoints,
+            availablePoints = if (consumePoint) (availablePoints - step).coerceAtLeast(0) else availablePoints,
         )
     }
 
@@ -548,13 +550,19 @@ object StatUpgradeEngine {
         return cur to gains
     }
 
+    private fun matchesKeyword(text: String, keyword: String): Boolean {
+        val isShortAscii = keyword.length <= 4 && keyword.all { it in 'a'..'z' }
+        if (!isShortAscii) return text.contains(keyword)
+        return Regex("(?<![a-z0-9])${Regex.escape(keyword)}(?![a-z0-9])").containsMatchIn(text)
+    }
+
     fun matchOptionPriority(
         rawTextLower: String,
         rankedPriorities: List<PlayerStatAttribute>,
     ): Pair<PlayerStatAttribute, Int>? {
         var bestMatch: Pair<PlayerStatAttribute, Int>? = null
         rankedPriorities.forEachIndexed { idx, attr ->
-            val hits = attr.keywords.any { kw -> rawTextLower.contains(kw) }
+            val hits = attr.keywords.any { kw -> matchesKeyword(rawTextLower, kw) }
             if (hits && bestMatch == null) {
                 bestMatch = attr to (idx + 1)
             }
