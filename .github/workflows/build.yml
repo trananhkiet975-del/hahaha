@@ -6,7 +6,7 @@ on:
       - 'app/**'
       - 'gradle/**'
       - '**/*.gradle*'
-      - '.github/workflows/build.yml'
+      - '.github/workflows/**'
   workflow_dispatch:
 
 permissions:
@@ -33,10 +33,13 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Restore google-services.json (if set)
-        if: ${{ secrets.GOOGLE_SERVICES_JSON != '' }}
+      - name: Setup google-services.json
         run: |
-          echo '${{ secrets.GOOGLE_SERVICES_JSON }}' > app/google-services.json
+          if [ -n "${{ secrets.GOOGLE_SERVICES_JSON }}" ]; then
+            echo '${{ secrets.GOOGLE_SERVICES_JSON }}' > app/google-services.json
+          elif [ ! -f app/google-services.json ]; then
+            echo '{"project_info":{"project_number":"000000000000","project_id":"offline-placeholder","storage_bucket":"https://appspot.com"},"client":[{"client_info":{"mobilesdk_app_id":"1:000000000000:android:0000000000000000","android_client_info":{"package_name":"com.example"}},"oauth_client":[],"api_key":[{"current_key":"AIzaSyDummyKeyForBuildOnly000000000"}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],"configuration_version":"1"}' > app/google-services.json
+          fi
 
       - name: Restore fixed debug keystore (if set)
         if: ${{ secrets.DEBUG_KEYSTORE_BASE64 != '' }}
@@ -58,6 +61,7 @@ jobs:
           retention-days: 7
 
       - name: Publish APK to GitHub Release
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-debug
@@ -65,6 +69,7 @@ jobs:
           files: app/build/outputs/apk/debug/*.apk
           prerelease: true
           make_latest: true
+          fail_on_unmatched_files: true
 
       - name: Upload Build Reports on Failure
         if: failure()
