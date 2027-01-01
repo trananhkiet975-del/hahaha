@@ -22,89 +22,12 @@ service cloud.firestore {
       return request.resource.data;
     }
 
-    function existing() {
-      return resource.data;
-    }
-
-    function isValidHex(value) {
-      return value is string && value.size() >= 4 && value.size() <= 9 && value.matches('^#[0-9a-fA-F]{3,8}$');
-    }
-
-    function isValidBlueprint(data, userId) {
-      return data.userId is string &&
-             data.userId == userId &&
-             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
-             data.sourceSummary is string && data.sourceSummary.size() <= 400 &&
-             data.videoDurationMs is int && data.videoDurationMs >= 0 && data.videoDurationMs <= 3600000 &&
-             data.genre in ['ARENA_SHOOTER', 'LANE_RUNNER', 'PLATFORM_DODGER', 'COLLECTION_RUSH'] &&
-             data.objective is string && data.objective.size() <= 240 &&
-             data.winCondition is string && data.winCondition.size() <= 200 &&
-             data.loseCondition is string && data.loseCondition.size() <= 200 &&
-             data.difficulty in ['EASY', 'MEDIUM', 'HARD', 'EXPERT'] &&
-             isValidHex(data.themePrimaryHex) &&
-             isValidHex(data.themeAccentHex) &&
-             isValidHex(data.themeHazardHex) &&
-             (data.playerSpeed is number) && data.playerSpeed >= 0.1 && data.playerSpeed <= 3.0 &&
-             (data.enemySpeed is number) && data.enemySpeed >= 0.1 && data.enemySpeed <= 3.0 &&
-             (data.spawnRate is number) && data.spawnRate >= 0.2 && data.spawnRate <= 4.0 &&
-             (data.sensorRadius is number) && data.sensorRadius >= 0.08 && data.sensorRadius <= 0.60 &&
-             data.botReactionMs is int && data.botReactionMs >= 0 && data.botReactionMs <= 800 &&
-             data.gravityEnabled is bool &&
-             data.hasProjectiles is bool &&
-             data.rules is list && data.rules.size() <= 20 &&
-             (data.rules.size() == 0 || data.rules[0] is map) &&
-             data.visualElements is list && data.visualElements.size() <= 16 &&
-             (data.visualElements.size() == 0 || data.visualElements[0] is map) &&
-             data.detectedActions is list && data.detectedActions.size() <= 16 &&
-             (data.detectedActions.size() == 0 || data.detectedActions[0] is map) &&
-             data.bestScore is int && data.bestScore >= 0 && data.bestScore <= 100000000 &&
-             data.lastTestMode in ['AUTO_BOT', 'MANUAL', 'STEP'] &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    match /users/{userId}/blueprints/{blueprintId} {
-      allow list: if isOwner(userId);
-      allow get: if isOwner(userId) && isValidId(blueprintId);
-
-      allow create: if isOwner(userId) &&
-                       isValidId(blueprintId) &&
-                       incoming().keys().hasAll([
-                         'userId', 'title', 'sourceSummary', 'videoDurationMs',
-                         'genre', 'objective', 'winCondition', 'loseCondition',
-                         'difficulty', 'themePrimaryHex', 'themeAccentHex', 'themeHazardHex',
-                         'playerSpeed', 'enemySpeed', 'spawnRate', 'sensorRadius',
-                         'botReactionMs', 'gravityEnabled', 'hasProjectiles',
-                         'rules', 'visualElements', 'detectedActions',
-                         'bestScore', 'lastTestMode', 'createdAt', 'updatedAt'
-                       ]) &&
-                       incoming().keys().hasOnly([
-                         'userId', 'title', 'sourceSummary', 'videoDurationMs',
-                         'genre', 'objective', 'winCondition', 'loseCondition',
-                         'difficulty', 'themePrimaryHex', 'themeAccentHex', 'themeHazardHex',
-                         'playerSpeed', 'enemySpeed', 'spawnRate', 'sensorRadius',
-                         'botReactionMs', 'gravityEnabled', 'hasProjectiles',
-                         'rules', 'visualElements', 'detectedActions',
-                         'bestScore', 'lastTestMode', 'createdAt', 'updatedAt'
-                       ]) &&
-                       isValidBlueprint(incoming(), userId);
-
-      allow update: if isOwner(userId) &&
-                       isValidId(blueprintId) &&
-                       isValidBlueprint(incoming(), userId) &&
-                       incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt && (
-                         incoming().diff(existing()).affectedKeys().hasOnly([
-                           'title', 'difficulty', 'playerSpeed', 'enemySpeed',
-                           'spawnRate', 'sensorRadius', 'botReactionMs',
-                           'gravityEnabled', 'hasProjectiles', 'rules', 'updatedAt'
-                         ]) ||
-                         incoming().diff(existing()).affectedKeys().hasOnly([
-                           'bestScore', 'lastTestMode', 'updatedAt'
-                         ])
-                       );
-
-      allow delete: if isOwner(userId) && isValidId(blueprintId);
+    // users/{uid}: chỉ giữ mốc đồng bộ để document cha hiện trong trình xem database
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow create, update: if isOwner(userId) &&
+                               incoming().keys().hasOnly(['lastSyncAt']) &&
+                               incoming().lastSyncAt == request.time;
     }
 
     function isValidCareerProfile(data, userId) {

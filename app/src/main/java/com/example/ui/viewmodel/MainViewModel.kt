@@ -37,11 +37,28 @@ class MainViewModel(
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
+    private var cloudSyncJob: Job? = null
     private var careerSyncDebounceJob: Job? = null
     private var hasAppliedInitialCloudProfile = false
 
-    init {
+    /**
+     * Gọi khi màn hình của tài khoản này hiển thị. Gọi lại nhiều lần (xoay máy) không sao.
+     * Khi đổi tài khoản, ViewModel cũ được tắt hẳn để không ghi nhầm vào tài khoản trước.
+     */
+    fun activate() {
+        if (active === this) return
+        active?.deactivate()
+        active = this
         startCareerCloudSync()
+    }
+
+    private fun deactivate() {
+        cloudSyncJob?.cancel()
+        cloudSyncJob = null
+        careerSyncDebounceJob?.cancel()
+        hasAppliedInitialCloudProfile = false
+        AutoPlayController.onLocalCareerChanged = null
+        TrophyPackRepository.onChanged = null
     }
 
     private fun startCareerCloudSync() {
@@ -50,11 +67,13 @@ class MainViewModel(
             return
         }
 
+        AutoPlayController.setCloudSyncStatus("Đang kết nối đám mây...", syncing = false)
+
         // Hook debounced auto-sync for local config, stats, position & trophy changes
         AutoPlayController.onLocalCareerChanged = { scheduleCareerSync() }
         TrophyPackRepository.onChanged = { scheduleCareerSync() }
 
-        viewModelScope.launch {
+        cloudSyncJob = viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 AutoPlayController.loadConfigIfNeeded(appContext)
             }
@@ -67,11 +86,13 @@ class MainViewModel(
                     Log.w(TAG, "Error observing career cloud profile", error)
                     AutoPlayController.setCloudSyncStatus("Lỗi đọc đám mây", syncing = false)
                 }
-                .collect { cloudProfile ->
+                .collect { cloud ->
+                    val cloudProfile = cloud.profile
                     if (cloudProfile == null) {
                         if (!hasAppliedInitialCloudProfile) {
                             hasAppliedInitialCloudProfile = true
-                            AutoPlayController.setCloudSyncStatus("Sẵn sàng sao lưu", syncing = false)
+                            // Tài khoản mới: tạo document ngay, không chờ người dùng đổi cài đặt.
+                            uploadCareerSnapshot(showBanner = false)
                         }
                         return@collect
                     }
@@ -91,7 +112,7 @@ class MainViewModel(
                                 notifyCloud = false,
                             )
                         }
-                    } else {
+                    } else if (cloud.syncedWithServer) {
                         AutoPlayController.setCloudSyncStatus(
                             status = "Đã đồng bộ đám mây",
                             syncing = false,
@@ -103,7 +124,8 @@ class MainViewModel(
     }
 
     private fun scheduleCareerSync() {
-        if (careerRepository == null) return
+        // Chưa đọc được dữ liệu trên mây thì chưa tự ghi đè.
+        if (careerRepository == null || !hasAppliedInitialCloudProfile) return
         careerSyncDebounceJob?.cancel()
         careerSyncDebounceJob = viewModelScope.launch {
             delay(2_200L)
@@ -148,9 +170,10 @@ class MainViewModel(
     }
 
     override fun onCleared() {
-        careerSyncDebounceJob?.cancel()
-        AutoPlayController.onLocalCareerChanged = null
-        TrophyPackRepository.onChanged = null
+        if (active === this) {
+            deactivate()
+            active = null
+        }
         super.onCleared()
     }
 
@@ -164,6 +187,7 @@ class MainViewModel(
 
     companion object {
         private const val TAG = "MainViewModel"
+        private var active: MainViewModel? = null
 
         fun create(context: Context, db: FirebaseFirestore?, userId: String): MainViewModel {
             val appCtx = context.applicationContext

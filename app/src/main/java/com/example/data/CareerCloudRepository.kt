@@ -14,11 +14,14 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.MetadataChanges
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
@@ -55,6 +58,12 @@ data class CareerCloudProfile(
     val updatedAt: Timestamp? = null,
 )
 
+data class CloudProfileState(
+    val profile: CareerCloudProfile?,
+    /** false khi dữ liệu mới chỉ nằm trong cache hoặc đang chờ ghi. */
+    val syncedWithServer: Boolean,
+)
+
 class CareerCloudRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth,
@@ -71,21 +80,27 @@ class CareerCloudRepository(
 
     private fun Double.finiteOr(fallback: Double): Double = if (isFinite()) this else fallback
 
-    fun observeProfile(userId: String): Flow<CareerCloudProfile?> = flow {
+    fun observeProfile(userId: String): Flow<CloudProfileState> = flow {
         val path = "users/$userId/profiles/$PROFILE_DOC_ID"
         emitAll(
             db.collection("users").document(userId)
                 .collection("profiles").document(PROFILE_DOC_ID)
-                .snapshots()
+                .snapshots(MetadataChanges.INCLUDE)
+                // "Không tồn tại" lấy từ cache chưa chắc đúng: chờ máy chủ xác nhận.
+                .filter { it.exists() || !it.metadata.isFromCache }
                 .map { snapshot ->
-                    if (!snapshot.exists()) {
-                        null
-                    } else {
-                        snapshot.toObject(
-                            CareerCloudProfile::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-                        )
-                    }
+                    CloudProfileState(
+                        profile = if (!snapshot.exists()) {
+                            null
+                        } else {
+                            snapshot.toObject(
+                                CareerCloudProfile::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                            )
+                        },
+                        syncedWithServer = !snapshot.metadata.isFromCache &&
+                            !snapshot.metadata.hasPendingWrites(),
+                    )
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -145,12 +160,29 @@ class CareerCloudRepository(
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
             docRef.set(payload).await()
+            touchUserDocument(uid)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, docPath)
             Result.failure(e)
+        }
+    }
+
+    /**
+     * Document cha users/{uid} phải có ít nhất một trường thì mới hiện trong trình xem database.
+     * Lỗi ở đây không làm hỏng việc lưu hồ sơ.
+     */
+    private suspend fun touchUserDocument(uid: String) {
+        try {
+            db.collection("users").document(uid)
+                .set(mapOf("lastSyncAt" to FieldValue.serverTimestamp()), SetOptions.merge())
+                .await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "users/$uid")
         }
     }
 

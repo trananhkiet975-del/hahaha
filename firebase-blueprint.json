@@ -1,147 +1,17 @@
 {
   "entities": {
-    "GameBlueprint": {
-      "title": "GameBlueprint",
-      "description": "An automated playable game blueprint synthesized from an uploaded gameplay video, including extracted visual elements, detected user actions, core physics parameters, and editable automation rules.",
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Parent document of one signed-in player.",
       "type": "object",
       "properties": {
-        "userId": {
+        "lastSyncAt": {
           "type": "string",
-          "description": "Firebase Auth UID of the blueprint owner."
-        },
-        "title": {
-          "type": "string",
-          "description": "Display title of the generated game blueprint (1..80 chars)."
-        },
-        "sourceSummary": {
-          "type": "string",
-          "description": "Summary of the analyzed gameplay video or user instructions (0..400 chars)."
-        },
-        "videoDurationMs": {
-          "type": "integer",
-          "description": "Duration of the source video in milliseconds."
-        },
-        "genre": {
-          "type": "string",
-          "enum": ["ARENA_SHOOTER", "LANE_RUNNER", "PLATFORM_DODGER", "COLLECTION_RUSH"],
-          "description": "Playable sandbox archetype derived from video."
-        },
-        "objective": {
-          "type": "string",
-          "description": "Core game objective description."
-        },
-        "winCondition": {
-          "type": "string",
-          "description": "Condition for winning or completing a wave."
-        },
-        "loseCondition": {
-          "type": "string",
-          "description": "Condition for losing the run."
-        },
-        "difficulty": {
-          "type": "string",
-          "enum": ["EASY", "MEDIUM", "HARD", "EXPERT"],
-          "description": "Generated difficulty profile."
-        },
-        "themePrimaryHex": {
-          "type": "string",
-          "description": "Hex color for player entity and primary UI accents."
-        },
-        "themeAccentHex": {
-          "type": "string",
-          "description": "Hex color for collectibles and rewards."
-        },
-        "themeHazardHex": {
-          "type": "string",
-          "description": "Hex color for enemies and hazards."
-        },
-        "playerSpeed": {
-          "type": "number",
-          "description": "Normalized player movement speed multiplier (0.1..3.0)."
-        },
-        "enemySpeed": {
-          "type": "number",
-          "description": "Normalized enemy/hazard speed multiplier (0.1..3.0)."
-        },
-        "spawnRate": {
-          "type": "number",
-          "description": "Entity spawn rate multiplier (0.2..4.0)."
-        },
-        "sensorRadius": {
-          "type": "number",
-          "description": "Normalized bot detection radius (0.08..0.60)."
-        },
-        "botReactionMs": {
-          "type": "integer",
-          "description": "Simulated reaction interval for the automated bot in milliseconds (0..800)."
-        },
-        "gravityEnabled": {
-          "type": "boolean",
-          "description": "Whether vertical gravity applies to the player."
-        },
-        "hasProjectiles": {
-          "type": "boolean",
-          "description": "Whether the player can fire projectiles."
-        },
-        "rules": {
-          "type": "array",
-          "description": "Bounded list (max 20) of automation rule maps evaluated by the bot engine."
-        },
-        "visualElements": {
-          "type": "array",
-          "description": "Bounded list (max 16) of key visual elements extracted from video frames."
-        },
-        "detectedActions": {
-          "type": "array",
-          "description": "Bounded list (max 16) of user actions inferred from video frames."
-        },
-        "bestScore": {
-          "type": "integer",
-          "description": "Highest score achieved in the interactive sandbox."
-        },
-        "lastTestMode": {
-          "type": "string",
-          "enum": ["AUTO_BOT", "MANUAL", "STEP"],
-          "description": "Most recent sandbox testing mode."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server creation timestamp; client must send FieldValue.serverTimestamp()."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server last-updated timestamp; client must send FieldValue.serverTimestamp()."
+          "format": "date-time"
         }
       },
       "required": [
-        "userId",
-        "title",
-        "sourceSummary",
-        "videoDurationMs",
-        "genre",
-        "objective",
-        "winCondition",
-        "loseCondition",
-        "difficulty",
-        "themePrimaryHex",
-        "themeAccentHex",
-        "themeHazardHex",
-        "playerSpeed",
-        "enemySpeed",
-        "spawnRate",
-        "sensorRadius",
-        "botReactionMs",
-        "gravityEnabled",
-        "hasProjectiles",
-        "rules",
-        "visualElements",
-        "detectedActions",
-        "bestScore",
-        "lastTestMode",
-        "createdAt",
-        "updatedAt"
+        "lastSyncAt"
       ]
     },
     "CareerCloudProfile": {
@@ -149,53 +19,136 @@
       "description": "Synced Football Legacy career preferences, trophies checklist, player stat profile, screen calibration, and bot automation settings.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
-        "targetClubName": { "type": "string" },
-        "targetClubId": { "type": "string" },
-        "playerPosition": { "type": "string" },
-        "statUpgradeMode": { "type": "string", "enum": ["BY_POSITION", "AUTO_OPTIMAL", "CUSTOM_PRIORITY"] },
-        "customStatPriorityOrder": { "type": "array" },
-        "playerStatsSerialized": { "type": "string" },
-        "conqueredTrophyIds": { "type": "array" },
-        "powerPercent": { "type": "integer" },
-        "curvePercent": { "type": "integer" },
-        "intervalMs": { "type": "integer" },
-        "ballOriginX": { "type": "number" },
-        "ballOriginY": { "type": "number" },
-        "targetX": { "type": "number" },
-        "targetY": { "type": "number" },
-        "calibrationPreset": { "type": "string" },
-        "passShareTargetPercent": { "type": "integer" },
-        "healthyLifestyleOnly": { "type": "boolean" },
-        "autoStatUpgradeEnabled": { "type": "boolean" },
-        "autoEntityVision": { "type": "boolean" },
-        "autoDribbleLongShotCombo": { "type": "boolean" },
-        "autoDistanceShotStyle": { "type": "boolean" },
-        "balancePassShootEnabled": { "type": "boolean" },
-        "trophyHunterEnabled": { "type": "boolean" },
-        "prioritizeTop1Club": { "type": "boolean" },
-        "useGeminiReasoning": { "type": "boolean" },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "userId": {
+          "type": "string"
+        },
+        "targetClubName": {
+          "type": "string"
+        },
+        "targetClubId": {
+          "type": "string"
+        },
+        "playerPosition": {
+          "type": "string"
+        },
+        "statUpgradeMode": {
+          "type": "string",
+          "enum": [
+            "BY_POSITION",
+            "AUTO_OPTIMAL",
+            "CUSTOM_PRIORITY"
+          ]
+        },
+        "customStatPriorityOrder": {
+          "type": "array"
+        },
+        "playerStatsSerialized": {
+          "type": "string"
+        },
+        "conqueredTrophyIds": {
+          "type": "array"
+        },
+        "powerPercent": {
+          "type": "integer"
+        },
+        "curvePercent": {
+          "type": "integer"
+        },
+        "intervalMs": {
+          "type": "integer"
+        },
+        "ballOriginX": {
+          "type": "number"
+        },
+        "ballOriginY": {
+          "type": "number"
+        },
+        "targetX": {
+          "type": "number"
+        },
+        "targetY": {
+          "type": "number"
+        },
+        "calibrationPreset": {
+          "type": "string"
+        },
+        "passShareTargetPercent": {
+          "type": "integer"
+        },
+        "healthyLifestyleOnly": {
+          "type": "boolean"
+        },
+        "autoStatUpgradeEnabled": {
+          "type": "boolean"
+        },
+        "autoEntityVision": {
+          "type": "boolean"
+        },
+        "autoDribbleLongShotCombo": {
+          "type": "boolean"
+        },
+        "autoDistanceShotStyle": {
+          "type": "boolean"
+        },
+        "balancePassShootEnabled": {
+          "type": "boolean"
+        },
+        "trophyHunterEnabled": {
+          "type": "boolean"
+        },
+        "prioritizeTop1Club": {
+          "type": "boolean"
+        },
+        "useGeminiReasoning": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
       },
       "required": [
-        "userId", "targetClubName", "targetClubId", "playerPosition",
-        "statUpgradeMode", "customStatPriorityOrder", "playerStatsSerialized",
-        "conqueredTrophyIds", "powerPercent", "curvePercent", "intervalMs",
-        "ballOriginX", "ballOriginY", "targetX", "targetY", "calibrationPreset",
-        "passShareTargetPercent", "healthyLifestyleOnly", "autoStatUpgradeEnabled",
-        "autoEntityVision", "autoDribbleLongShotCombo", "autoDistanceShotStyle",
-        "balancePassShootEnabled", "trophyHunterEnabled", "prioritizeTop1Club",
-        "useGeminiReasoning", "updatedAt"
+        "userId",
+        "targetClubName",
+        "targetClubId",
+        "playerPosition",
+        "statUpgradeMode",
+        "customStatPriorityOrder",
+        "playerStatsSerialized",
+        "conqueredTrophyIds",
+        "powerPercent",
+        "curvePercent",
+        "intervalMs",
+        "ballOriginX",
+        "ballOriginY",
+        "targetX",
+        "targetY",
+        "calibrationPreset",
+        "passShareTargetPercent",
+        "healthyLifestyleOnly",
+        "autoStatUpgradeEnabled",
+        "autoEntityVision",
+        "autoDribbleLongShotCombo",
+        "autoDistanceShotStyle",
+        "balancePassShootEnabled",
+        "trophyHunterEnabled",
+        "prioritizeTop1Club",
+        "useGeminiReasoning",
+        "updatedAt"
       ]
     }
   },
   "firestore": {
-    "/users/{userId}/blueprints/{blueprintId}": {
-      "schema": { "$ref": "#/entities/GameBlueprint" },
-      "description": "User-owned automated game blueprints generated from uploaded gameplay videos and tuned in the interactive debugger."
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserAccount"
+      },
+      "description": "One document per Firebase Auth UID."
     },
     "/users/{userId}/profiles/{profileId}": {
-      "schema": { "$ref": "#/entities/CareerCloudProfile" },
+      "schema": {
+        "$ref": "#/entities/CareerCloudProfile"
+      },
       "description": "User-owned synced Football Legacy career profile, trophy checklist, calibration, and automation configs."
     }
   }

@@ -152,6 +152,8 @@ private fun AuthenticatedShell(
         },
     )
 
+    LaunchedEffect(mainViewModel) { mainViewModel.activate() }
+
     val currentTab by mainViewModel.currentTab.collectAsStateWithLifecycle()
     val statusBanner by mainViewModel.statusBanner.collectAsStateWithLifecycle()
 

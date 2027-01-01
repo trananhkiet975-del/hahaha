@@ -1,5 +1,13 @@
 package com.example.ui.screens
 
+import kotlinx.coroutines.CoroutineScope
+import com.google.firebase.auth.auth
+import com.google.firebase.Firebase
+import com.example.auth.signOutUser
+import com.example.auth.onGoogleSignInClicked
+import androidx.credentials.CredentialManager
+import androidx.compose.runtime.rememberCoroutineScope
+import android.widget.Toast
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -130,6 +138,7 @@ fun AutoPlayScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val runtime by AutoPlayController.state.collectAsStateWithLifecycle()
     var activeTab by remember { mutableStateOf(AutoPlaySubTab.CONTROL) }
+    val authScope = rememberCoroutineScope()
 
     BackHandler(enabled = activeTab != AutoPlaySubTab.CONTROL) {
         activeTab = AutoPlaySubTab.CONTROL
@@ -360,6 +369,7 @@ fun AutoPlayScreen(
                         item {
                             CloudSyncStatusBar(
                                 runtime = runtime,
+                                scope = authScope,
                                 onSyncNow = onSyncCloudNow,
                             )
                         }
@@ -604,8 +614,15 @@ private fun BotStatusHeroCard(
 @Composable
 private fun CloudSyncStatusBar(
     runtime: AutoPlayRuntimeState,
+    scope: CoroutineScope,
     onSyncNow: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val auth = remember { runCatching { Firebase.auth }.getOrNull() }
+    // MainActivity dựng lại cây giao diện theo uid nên đọc trực tiếp là đủ.
+    val user = auth?.currentUser
+    var signingIn by remember { mutableStateOf(false) }
     val timeLabel = remember(runtime.lastCloudSyncMs) {
         if (runtime.lastCloudSyncMs <= 0L) ""
         else SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(runtime.lastCloudSyncMs))
@@ -630,6 +647,7 @@ private fun CloudSyncStatusBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            val showSignIn = auth != null && user == null
             if (runtime.isCloudSyncing) {
                 CircularProgressIndicator(strokeWidth = 2.dp, color = accent, modifier = Modifier.size(18.dp))
             } else {
@@ -650,13 +668,35 @@ private fun CloudSyncStatusBar(
                     text = if (isOffline) {
                         "Dùng đầy đủ không cần đăng nhập • tự lưu trên máy"
                     } else {
-                        "Lưu tự động CLB, cúp, chỉ số, vị trí & cấu hình bot"
+                        user?.email ?: "Lưu tự động CLB, cúp, chỉ số, vị trí & cấu hình bot"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (isOffline) {
+            if (showSignIn) {
+                OutlinedButton(
+                    onClick = {
+                        signingIn = true
+                        onGoogleSignInClicked(
+                            context = context,
+                            credentialManager = credentialManager,
+                            onAuthSuccess = { signingIn = false },
+                            onAuthError = { message ->
+                                signingIn = false
+                                AutoPlayController.recordLog("Đăng nhập thất bại", message, false)
+                                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                            },
+                            scope = scope,
+                            onAuthCancelled = { signingIn = false },
+                        )
+                    },
+                    enabled = !signingIn,
+                    modifier = Modifier.height(48.dp).testTag("google_sign_in_button"),
+                ) {
+                    Text("Đăng nhập", maxLines = 1)
+                }
+            } else if (isOffline) {
                 Surface(color = EmeraldMint.copy(alpha = 0.16f), shape = RoundedCornerShape(50)) {
                     Text(
                         text = "Lưu máy",
@@ -673,6 +713,12 @@ private fun CloudSyncStatusBar(
                     modifier = Modifier.height(48.dp).testTag("sync_cloud_now_button"),
                 ) {
                     Text("Đồng bộ", maxLines = 1)
+                }
+                TextButton(
+                    onClick = { signOutUser(credentialManager, scope) },
+                    modifier = Modifier.testTag("sign_out_button"),
+                ) {
+                    Text("Thoát", maxLines = 1)
                 }
             }
         }
