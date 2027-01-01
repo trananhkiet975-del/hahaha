@@ -1,0 +1,155 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Parent document of one signed-in player.",
+      "type": "object",
+      "properties": {
+        "lastSyncAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "lastSyncAt"
+      ]
+    },
+    "CareerCloudProfile": {
+      "title": "CareerCloudProfile",
+      "description": "Synced Football Legacy career preferences, trophies checklist, player stat profile, screen calibration, and bot automation settings.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string"
+        },
+        "targetClubName": {
+          "type": "string"
+        },
+        "targetClubId": {
+          "type": "string"
+        },
+        "playerPosition": {
+          "type": "string"
+        },
+        "statUpgradeMode": {
+          "type": "string",
+          "enum": [
+            "BY_POSITION",
+            "AUTO_OPTIMAL",
+            "CUSTOM_PRIORITY"
+          ]
+        },
+        "customStatPriorityOrder": {
+          "type": "array"
+        },
+        "playerStatsSerialized": {
+          "type": "string"
+        },
+        "conqueredTrophyIds": {
+          "type": "array"
+        },
+        "powerPercent": {
+          "type": "integer"
+        },
+        "curvePercent": {
+          "type": "integer"
+        },
+        "intervalMs": {
+          "type": "integer"
+        },
+        "ballOriginX": {
+          "type": "number"
+        },
+        "ballOriginY": {
+          "type": "number"
+        },
+        "targetX": {
+          "type": "number"
+        },
+        "targetY": {
+          "type": "number"
+        },
+        "calibrationPreset": {
+          "type": "string"
+        },
+        "passShareTargetPercent": {
+          "type": "integer"
+        },
+        "healthyLifestyleOnly": {
+          "type": "boolean"
+        },
+        "autoStatUpgradeEnabled": {
+          "type": "boolean"
+        },
+        "autoEntityVision": {
+          "type": "boolean"
+        },
+        "autoDribbleLongShotCombo": {
+          "type": "boolean"
+        },
+        "autoDistanceShotStyle": {
+          "type": "boolean"
+        },
+        "balancePassShootEnabled": {
+          "type": "boolean"
+        },
+        "trophyHunterEnabled": {
+          "type": "boolean"
+        },
+        "prioritizeTop1Club": {
+          "type": "boolean"
+        },
+        "useGeminiReasoning": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "targetClubName",
+        "targetClubId",
+        "playerPosition",
+        "statUpgradeMode",
+        "customStatPriorityOrder",
+        "playerStatsSerialized",
+        "conqueredTrophyIds",
+        "powerPercent",
+        "curvePercent",
+        "intervalMs",
+        "ballOriginX",
+        "ballOriginY",
+        "targetX",
+        "targetY",
+        "calibrationPreset",
+        "passShareTargetPercent",
+        "healthyLifestyleOnly",
+        "autoStatUpgradeEnabled",
+        "autoEntityVision",
+        "autoDribbleLongShotCombo",
+        "autoDistanceShotStyle",
+        "balancePassShootEnabled",
+        "trophyHunterEnabled",
+        "prioritizeTop1Club",
+        "useGeminiReasoning",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserAccount"
+      },
+      "description": "One document per Firebase Auth UID."
+    },
+    "/users/{userId}/profiles/{profileId}": {
+      "schema": {
+        "$ref": "#/entities/CareerCloudProfile"
+      },
+      "description": "User-owned synced Football Legacy career profile, trophy checklist, calibration, and automation configs."
+    }
+  }
+}

@@ -1,0 +1,993 @@
+{
+  "packName": "Catalogo completo",
+  "format": "1.0",
+  "stats": {
+    "clubs": 2866,
+    "leagues": 157,
+    "competitions": 114,
+    "nationalTeams": 37,
+    "stadiums": 1969,
+    "coaches": 1762,
+    "legends": 25,
+    "totalPlayers": 71594,
+    "realPlayers": 49351
+  },
+  "trophyKeys": [
+    {
+      "key": "liga",
+      "totalWonByCoaches": 262
+    },
+    {
+      "key": "copa",
+      "totalWonByCoaches": 203
+    },
+    {
+      "key": "segunda",
+      "totalWonByCoaches": 107
+    },
+    {
+      "key": "champions",
+      "totalWonByCoaches": 35
+    },
+    {
+      "key": "europa",
+      "totalWonByCoaches": 18
+    },
+    {
+      "key": "clubes",
+      "totalWonByCoaches": 15
+    }
+  ],
+  "worldCompetitions": [
+    {
+      "key": "clasif",
+      "name": "clasif",
+      "color": "#00E5FF",
+      "group": "WORLD_INTL"
+    },
+    {
+      "key": "mundial",
+      "name": "MUNDIAL",
+      "color": "#8a1538",
+      "group": "WORLD_INTL"
+    },
+    {
+      "key": "mundialito",
+      "name": "MUNDIAL DE CLUBES",
+      "color": "#0a1a3c",
+      "group": "WORLD_INTL"
+    },
+    {
+      "key": "recopa",
+      "name": "recopa",
+      "color": "#c8742c",
+      "group": "WORLD_INTL"
+    },
+    {
+      "key": "intercontinental",
+      "name": "intercontinental",
+      "color": "#e8b53c",
+      "group": "WORLD_INTL"
+    },
+    {
+      "key": "olimpicos",
+      "name": "olimpicos",
+      "color": "#00E5FF",
+      "group": "WORLD_INTL"
+    }
+  ],
+  "continentalCompetitions": [
+    {
+      "key": "champions",
+      "name": "CHAMPIONS",
+      "color": "#0b1f5c",
+      "group": "CONTINENTAL"
+    },
+    {
+      "key": "conference",
+      "name": "CONFERENCE",
+      "color": "#00b84f",
+      "group": "CONTINENTAL"
+    },
+    {
+      "key": "europa",
+      "name": "EUROPA LEAGUE",
+      "color": "#ff6900",
+      "group": "CONTINENTAL"
+    },
+    {
+      "key": "libertadores",
+      "name": "CONMEBOL LIBERTADORES",
+      "color": "#b0124f",
+      "group": "CONTINENTAL"
+    },
+    {
+      "key": "sudamericana",
+      "name": "CONMEBOL SUDAMERICANA",
+      "color": "#1e9be0",
+      "group": "CONTINENTAL"
+    },
+    {
+      "key": "concacaf",
+      "name": "concacaf",
+      "color": "#e04fd0",
+      "group": "CONTINENTAL"
+    },
+    {
+      "key": "oriente",
+      "name": "oriente",
+      "color": "#ff8fab",
+      "group": "CONTINENTAL"
+    },
+    {
+      "key": "sol",
+      "name": "sol",
+      "color": "#8fa3ff",
+      "group": "CONTINENTAL"
+    },
+    {
+      "key": "atlas",
+      "name": "atlas",
+      "color": "#d8c3a5",
+      "group": "CONTINENTAL"
+    },
+    {
+      "key": "baobab",
+      "name": "baobab",
+      "color": "#8b5a2b",
+      "group": "CONTINENTAL"
+    },
+    {
+      "key": "supereuropa",
+      "name": "supereuropa",
+      "color": "#c3ccd9",
+      "group": "CONTINENTAL"
+    },
+    {
+      "key": "superafrica",
+      "name": "superafrica",
+      "color": "#b89a64",
+      "group": "CONTINENTAL"
+    },
+    {
+      "key": "cont_afc",
+      "name": "cont_afc",
+      "color": "#00E5FF",
+      "group": "CONTINENTAL"
+    },
+    {
+      "key": "cont_caf",
+      "name": "cont_caf",
+      "color": "#00E5FF",
+      "group": "CONTINENTAL"
+    },
+    {
+      "key": "cont_concacaf",
+      "name": "cont_concacaf",
+      "color": "#00E5FF",
+      "group": "CONTINENTAL"
+    },
+    {
+      "key": "coral",
+      "name": "coral",
+      "color": "#00E5FF",
+      "group": "CONTINENTAL"
+    }
+  ],
+  "domesticCore": [
+    {
+      "key": "copa",
+      "name": "copa",
+      "color": "#00E5FF",
+      "group": "DOMESTIC_LEAGUE"
+    },
+    {
+      "key": "liga",
+      "name": "liga",
+      "color": "#00E5FF",
+      "group": "DOMESTIC_LEAGUE"
+    },
+    {
+      "key": "ligas",
+      "name": "ligas",
+      "color": "#8e3fb8",
+      "group": "DOMESTIC_LEAGUE"
+    }
+  ],
+  "nationalCupCount": 49,
+  "superCupCount": 30,
+  "leagueCupCount": 10,
+  "majorDomesticCups": [
+    {
+      "key": "copa_de",
+      "name": "DFB-Pokal",
+      "color": "#00E5FF",
+      "group": "NATIONAL_CUP"
+    },
+    {
+      "key": "supercopa_de",
+      "name": "Franz Beckenbauer Supercup",
+      "color": "#00E5FF",
+      "group": "SUPERCUP"
+    },
+    {
+      "key": "copa_sa",
+      "name": "King's Cup",
+      "color": "#00E5FF",
+      "group": "NATIONAL_CUP"
+    },
+    {
+      "key": "supercopa_sa",
+      "name": "Saudi Super Cup",
+      "color": "#00E5FF",
+      "group": "SUPERCUP"
+    },
+    {
+      "key": "copa_ar",
+      "name": "Copa Argentina",
+      "color": "#00E5FF",
+      "group": "NATIONAL_CUP"
+    },
+    {
+      "key": "supercopa_ar",
+      "name": "Supercopa Argentina",
+      "color": "#00E5FF",
+      "group": "SUPERCUP"
+    },
+    {
+      "key": "copa_br",
+      "name": "Copa do Brasil",
+      "color": "#00E5FF",
+      "group": "NATIONAL_CUP"
+    },
+    {
+      "key": "supercopa_br",
+      "name": "Supercopa do Brasil",
+      "color": "#00E5FF",
+      "group": "SUPERCUP"
+    },
+    {
+      "key": "copa_es",
+      "name": "Copa del Rey",
+      "color": "#00E5FF",
+      "group": "NATIONAL_CUP"
+    },
+    {
+      "key": "supercopa_es",
+      "name": "Supercopa de España",
+      "color": "#00E5FF",
+      "group": "SUPERCUP"
+    },
+    {
+      "key": "copa_fr",
+      "name": "Coupe de France",
+      "color": "#00E5FF",
+      "group": "NATIONAL_CUP"
+    },
+    {
+      "key": "supercopa_fr",
+      "name": "Trophée des Champions",
+      "color": "#00E5FF",
+      "group": "SUPERCUP"
+    },
+    {
+      "key": "copa_en",
+      "name": "FA Cup",
+      "color": "#00E5FF",
+      "group": "NATIONAL_CUP"
+    },
+    {
+      "key": "copaliga_en",
+      "name": "EFL Cup",
+      "color": "#00E5FF",
+      "group": "LEAGUE_CUP"
+    },
+    {
+      "key": "supercopa_en",
+      "name": "FA Community Shield",
+      "color": "#00E5FF",
+      "group": "SUPERCUP"
+    },
+    {
+      "key": "copa_it",
+      "name": "Coppa Italia",
+      "color": "#00E5FF",
+      "group": "NATIONAL_CUP"
+    },
+    {
+      "key": "supercopa_it",
+      "name": "Supercoppa Italiana",
+      "color": "#00E5FF",
+      "group": "SUPERCUP"
+    },
+    {
+      "key": "copa_nl",
+      "name": "KNVB Beker",
+      "color": "#00E5FF",
+      "group": "NATIONAL_CUP"
+    },
+    {
+      "key": "supercopa_nl",
+      "name": "Johan Cruijff Schaal",
+      "color": "#00E5FF",
+      "group": "SUPERCUP"
+    },
+    {
+      "key": "copa_pt",
+      "name": "Taça de Portugal",
+      "color": "#00E5FF",
+      "group": "NATIONAL_CUP"
+    },
+    {
+      "key": "supercopa_pt",
+      "name": "Supertaça Cândido de Oliveira",
+      "color": "#00E5FF",
+      "group": "SUPERCUP"
+    }
+  ],
+  "topClubs": [
+    {
+      "id": "rma",
+      "name": "Real Madrid",
+      "abbrev": "RMA",
+      "avgTop11": 86.9,
+      "squadSize": 26
+    },
+    {
+      "id": "bay",
+      "name": "Bayern",
+      "abbrev": "BAY",
+      "avgTop11": 86.7,
+      "squadSize": 26
+    },
+    {
+      "id": "pari",
+      "name": "Paris Saint-Germain",
+      "abbrev": "PSG",
+      "avgTop11": 86.7,
+      "squadSize": 25
+    },
+    {
+      "id": "bar",
+      "name": "Barcelona",
+      "abbrev": "BAR",
+      "avgTop11": 85.7,
+      "squadSize": 25
+    },
+    {
+      "id": "liv",
+      "name": "Liverpool",
+      "abbrev": "LIV",
+      "avgTop11": 85.7,
+      "squadSize": 28
+    },
+    {
+      "id": "mci",
+      "name": "Manchester City",
+      "abbrev": "MCI",
+      "avgTop11": 85.7,
+      "squadSize": 25
+    },
+    {
+      "id": "ars",
+      "name": "Arsenal",
+      "abbrev": "ARS",
+      "avgTop11": 85.0,
+      "squadSize": 25
+    },
+    {
+      "id": "atm",
+      "name": "Atlético",
+      "abbrev": "ATM",
+      "avgTop11": 85.0,
+      "squadSize": 25
+    },
+    {
+      "id": "int",
+      "name": "Inter",
+      "abbrev": "INT",
+      "avgTop11": 84.9,
+      "squadSize": 24
+    },
+    {
+      "id": "che",
+      "name": "Chelsea",
+      "abbrev": "CHE",
+      "avgTop11": 84.4,
+      "squadSize": 26
+    },
+    {
+      "id": "mun",
+      "name": "Manchester Utd",
+      "abbrev": "MUN",
+      "avgTop11": 84.0,
+      "squadSize": 26
+    },
+    {
+      "id": "tot",
+      "name": "Tottenham",
+      "abbrev": "TOT",
+      "avgTop11": 83.8,
+      "squadSize": 29
+    },
+    {
+      "id": "juv",
+      "name": "Juventus",
+      "abbrev": "JUV",
+      "avgTop11": 83.0,
+      "squadSize": 29
+    },
+    {
+      "id": "com",
+      "name": "Como",
+      "abbrev": "COM",
+      "avgTop11": 82.6,
+      "squadSize": 28
+    },
+    {
+      "id": "nap",
+      "name": "Napoli",
+      "abbrev": "NAP",
+      "avgTop11": 82.5,
+      "squadSize": 29
+    },
+    {
+      "id": "new",
+      "name": "Newcastle",
+      "abbrev": "NEW",
+      "avgTop11": 82.3,
+      "squadSize": 23
+    },
+    {
+      "id": "lev",
+      "name": "Leverkusen",
+      "abbrev": "LEV",
+      "avgTop11": 82.2,
+      "squadSize": 25
+    },
+    {
+      "id": "dor",
+      "name": "Dortmund",
+      "abbrev": "DOR",
+      "avgTop11": 82.1,
+      "squadSize": 27
+    },
+    {
+      "id": "bhi",
+      "name": "Brighton",
+      "abbrev": "BHI",
+      "avgTop11": 81.9,
+      "squadSize": 27
+    },
+    {
+      "id": "cry",
+      "name": "Crystal Palace",
+      "abbrev": "CRY",
+      "avgTop11": 81.9,
+      "squadSize": 28
+    }
+  ],
+  "topPlayers": [
+    {
+      "name": "Harry Kane",
+      "club": "Bayern",
+      "clubId": "bay",
+      "pos": "DC",
+      "age": 33,
+      "nation": "Inglaterra",
+      "ovr": 94.4,
+      "shoot": 99,
+      "aim": 99,
+      "curve": 95,
+      "penal": 97,
+      "speed": 90
+    },
+    {
+      "name": "Christoph Baumgartner",
+      "club": "Leipzig",
+      "clubId": "lei",
+      "pos": "MCD",
+      "age": 27,
+      "nation": "aut",
+      "ovr": 93.2,
+      "shoot": 93,
+      "aim": 99,
+      "curve": 97,
+      "penal": 99,
+      "speed": 99
+    },
+    {
+      "name": "Kylian Mbappé",
+      "club": "Real Madrid",
+      "clubId": "rma",
+      "pos": "DC",
+      "age": 27,
+      "nation": "FRA",
+      "ovr": 92.1,
+      "shoot": 98,
+      "aim": 98,
+      "curve": 93,
+      "penal": 98,
+      "speed": 98
+    },
+    {
+      "name": "Erling Haaland",
+      "club": "Manchester City",
+      "clubId": "mci",
+      "pos": "DC",
+      "age": 26,
+      "nation": "NOR",
+      "ovr": 92.1,
+      "shoot": 98,
+      "aim": 96,
+      "curve": 88,
+      "penal": 99,
+      "speed": 96
+    },
+    {
+      "name": "Bradley Barcola",
+      "club": "Liverpool",
+      "clubId": "liv",
+      "pos": "DC",
+      "age": 23,
+      "nation": "FRA",
+      "ovr": 91.3,
+      "shoot": 89,
+      "aim": 95,
+      "curve": 93,
+      "penal": 98,
+      "speed": 95
+    },
+    {
+      "name": "Vinícius Júnior",
+      "club": "Real Madrid",
+      "clubId": "rma",
+      "pos": "EI",
+      "age": 26,
+      "nation": "BRA",
+      "ovr": 91.1,
+      "shoot": 93,
+      "aim": 95,
+      "curve": 97,
+      "penal": 95,
+      "speed": 89
+    },
+    {
+      "name": "Nico Paz",
+      "club": "Como",
+      "clubId": "com",
+      "pos": "CAM",
+      "age": 21,
+      "nation": "arg",
+      "ovr": 90.9,
+      "shoot": 90,
+      "aim": 88,
+      "curve": 99,
+      "penal": 98,
+      "speed": 95
+    },
+    {
+      "name": "Ousmane Dembélé",
+      "club": "Paris Saint-Germain",
+      "clubId": "pari",
+      "pos": "DC",
+      "age": 29,
+      "nation": "FRA",
+      "ovr": 90.8,
+      "shoot": 97,
+      "aim": 96,
+      "curve": 86,
+      "penal": 96,
+      "speed": 96
+    },
+    {
+      "name": "Ismael Saibari",
+      "club": "Bayern",
+      "clubId": "bay",
+      "pos": "DC",
+      "age": 25,
+      "nation": "MAR",
+      "ovr": 90.4,
+      "shoot": 94,
+      "aim": 94,
+      "curve": 90,
+      "penal": 95,
+      "speed": 85
+    },
+    {
+      "name": "Julián Alvarez",
+      "club": "Atlético",
+      "clubId": "atm",
+      "pos": "DC",
+      "age": 26,
+      "nation": "arg",
+      "ovr": 90.4,
+      "shoot": 88,
+      "aim": 93,
+      "curve": 90,
+      "penal": 93,
+      "speed": 93
+    },
+    {
+      "name": "Khvicha Kvaratskhelia",
+      "club": "Paris Saint-Germain",
+      "clubId": "pari",
+      "pos": "EI",
+      "age": 25,
+      "nation": "geo",
+      "ovr": 90.2,
+      "shoot": 91,
+      "aim": 96,
+      "curve": 95,
+      "penal": 93,
+      "speed": 87
+    },
+    {
+      "name": "Jude Bellingham",
+      "club": "Real Madrid",
+      "clubId": "rma",
+      "pos": "CAM",
+      "age": 23,
+      "nation": "Inglaterra",
+      "ovr": 90.0,
+      "shoot": 91,
+      "aim": 97,
+      "curve": 95,
+      "penal": 97,
+      "speed": 97
+    },
+    {
+      "name": "Victor Osimhen",
+      "club": "Galatasaray",
+      "clubId": "gal",
+      "pos": "DC",
+      "age": 27,
+      "nation": "nga",
+      "ovr": 89.8,
+      "shoot": 95,
+      "aim": 93,
+      "curve": 92,
+      "penal": 93,
+      "speed": 93
+    },
+    {
+      "name": "Alexander Isak",
+      "club": "Liverpool",
+      "clubId": "liv",
+      "pos": "DC",
+      "age": 26,
+      "nation": "swe",
+      "ovr": 89.7,
+      "shoot": 95,
+      "aim": 93,
+      "curve": 83,
+      "penal": 93,
+      "speed": 93
+    },
+    {
+      "name": "João Pedro",
+      "club": "Chelsea",
+      "clubId": "che",
+      "pos": "DC",
+      "age": 24,
+      "nation": "BRA",
+      "ovr": 89.4,
+      "shoot": 96,
+      "aim": 94,
+      "curve": 87,
+      "penal": 88,
+      "speed": 90
+    },
+    {
+      "name": "Marcus Thuram",
+      "club": "Inter",
+      "clubId": "int",
+      "pos": "DC",
+      "age": 29,
+      "nation": "FRA",
+      "ovr": 89.4,
+      "shoot": 90,
+      "aim": 96,
+      "curve": 94,
+      "penal": 90,
+      "speed": 96
+    },
+    {
+      "name": "Lautaro Martínez",
+      "club": "Inter",
+      "clubId": "int",
+      "pos": "DC",
+      "age": 29,
+      "nation": "arg",
+      "ovr": 89.3,
+      "shoot": 97,
+      "aim": 95,
+      "curve": 85,
+      "penal": 95,
+      "speed": 95
+    },
+    {
+      "name": "Ricardo Horta",
+      "club": "Braga",
+      "clubId": "bra",
+      "pos": "DC",
+      "age": 31,
+      "nation": "Portugal",
+      "ovr": 89.3,
+      "shoot": 85,
+      "aim": 87,
+      "curve": 95,
+      "penal": 87,
+      "speed": 99
+    },
+    {
+      "name": "Rafael Leão",
+      "club": "Galatasaray",
+      "clubId": "gal",
+      "pos": "DC",
+      "age": 27,
+      "nation": "Portugal",
+      "ovr": 89.2,
+      "shoot": 86,
+      "aim": 88,
+      "curve": 96,
+      "penal": 88,
+      "speed": 99
+    },
+    {
+      "name": "Michael Olise",
+      "club": "Bayern",
+      "clubId": "bay",
+      "pos": "MD",
+      "age": 24,
+      "nation": "FRA",
+      "ovr": 89.1,
+      "shoot": 94,
+      "aim": 97,
+      "curve": 96,
+      "penal": 98,
+      "speed": 92
+    },
+    {
+      "name": "Dominik Szoboszlai",
+      "club": "Liverpool",
+      "clubId": "liv",
+      "pos": "CAM",
+      "age": 25,
+      "nation": "hun",
+      "ovr": 89.0,
+      "shoot": 89,
+      "aim": 91,
+      "curve": 93,
+      "penal": 91,
+      "speed": 85
+    },
+    {
+      "name": "Alexander Sørloth",
+      "club": "Atlético",
+      "clubId": "atm",
+      "pos": "DC",
+      "age": 30,
+      "nation": "NOR",
+      "ovr": 89.0,
+      "shoot": 89,
+      "aim": 83,
+      "curve": 81,
+      "penal": 79,
+      "speed": 87
+    },
+    {
+      "name": "Declan Rice",
+      "club": "Arsenal",
+      "clubId": "ars",
+      "pos": "MCD",
+      "age": 27,
+      "nation": "Inglaterra",
+      "ovr": 88.8,
+      "shoot": 89,
+      "aim": 91,
+      "curve": 93,
+      "penal": 91,
+      "speed": 85
+    },
+    {
+      "name": "Luis Díaz",
+      "club": "Bayern",
+      "clubId": "bay",
+      "pos": "MI",
+      "age": 29,
+      "nation": "col",
+      "ovr": 88.8,
+      "shoot": 88,
+      "aim": 91,
+      "curve": 92,
+      "penal": 90,
+      "speed": 93
+    },
+    {
+      "name": "Hugo Ekitike",
+      "club": "Liverpool",
+      "clubId": "liv",
+      "pos": "DC",
+      "age": 24,
+      "nation": "FRA",
+      "ovr": 88.7,
+      "shoot": 91,
+      "aim": 91,
+      "curve": 91,
+      "penal": 90,
+      "speed": 92
+    }
+  ],
+  "topCoaches": [
+    {
+      "name": "Pep Guardiola",
+      "club": "Manchester City",
+      "total": 31,
+      "trofeos": {
+        "champions": 3,
+        "clubes": 4,
+        "copa": 12,
+        "liga": 12
+      }
+    },
+    {
+      "name": "José Mourinho",
+      "club": "Real Madrid",
+      "total": 17,
+      "trofeos": {
+        "champions": 1,
+        "copa": 5,
+        "europa": 2,
+        "liga": 9
+      }
+    },
+    {
+      "name": "Ramón Díaz",
+      "club": "Internacional",
+      "total": 13,
+      "trofeos": {
+        "champions": 1,
+        "copa": 2,
+        "liga": 10
+      }
+    },
+    {
+      "name": "Víctor Manuel Vucetich",
+      "club": "Tigres",
+      "total": 12,
+      "trofeos": {
+        "champions": 3,
+        "copa": 3,
+        "liga": 4,
+        "segunda": 2
+      }
+    },
+    {
+      "name": "Laurent Blanc",
+      "club": "Al-Ittihad",
+      "total": 12,
+      "trofeos": {
+        "liga": 5,
+        "copa": 7
+      }
+    },
+    {
+      "name": "Fatih Terim",
+      "club": "Al-Shabab",
+      "total": 12,
+      "trofeos": {
+        "copa": 3,
+        "europa": 1,
+        "liga": 8
+      }
+    },
+    {
+      "name": "Stanimir Stoilov",
+      "club": "Göztepe",
+      "total": 11,
+      "trofeos": {
+        "copa": 5,
+        "liga": 6
+      }
+    },
+    {
+      "name": "Gustavo Quinteros",
+      "club": "Independiente",
+      "total": 11,
+      "trofeos": {
+        "copa": 2,
+        "liga": 9
+      }
+    },
+    {
+      "name": "Hussein Ammouta",
+      "club": "Al Ahly",
+      "total": 9,
+      "trofeos": {
+        "champions": 1,
+        "copa": 4,
+        "europa": 1,
+        "liga": 2,
+        "segunda": 1
+      }
+    },
+    {
+      "name": "Antonio Mohamed",
+      "club": "Toluca",
+      "total": 9,
+      "trofeos": {
+        "champions": 1,
+        "copa": 2,
+        "europa": 1,
+        "liga": 5
+      }
+    }
+  ],
+  "legends": [
+    "Maradona",
+    "Cruyff",
+    "Beckenbauer",
+    "Zidane",
+    "Ronaldo",
+    "Ronaldinho",
+    "Iniesta",
+    "Xavi",
+    "Casillas",
+    "Raúl",
+    "Di Stéfano",
+    "Del Piero",
+    "Pelé",
+    "Puskás",
+    "Buffon",
+    "Totti",
+    "Baggio",
+    "Gerrard",
+    "Lampard",
+    "Rooney",
+    "Henry",
+    "Kaká",
+    "Maldini",
+    "Zlatan",
+    "Luis Suárez"
+  ],
+  "nationalTeams": [
+    "Alemania",
+    "Arabia Saudí",
+    "Argentina",
+    "Austria",
+    "Brasil",
+    "Bélgica",
+    "Chequia",
+    "Chile",
+    "Colombia",
+    "Corea del Sur",
+    "Croacia",
+    "Dinamarca",
+    "Egipto",
+    "Escocia",
+    "España",
+    "Estados Unidos",
+    "Francia",
+    "Gales",
+    "Grecia",
+    "Hungría",
+    "Inglaterra",
+    "Irlanda",
+    "Italia",
+    "Japón",
+    "México",
+    "Noruega",
+    "Países Bajos",
+    "Perú",
+    "Polonia",
+    "Portugal",
+    "Rusia",
+    "Serbia",
+    "Suecia",
+    "Suiza",
+    "Turquía",
+    "Ucrania",
+    "Uruguay"
+  ]
+}

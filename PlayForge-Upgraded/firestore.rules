@@ -1,0 +1,95 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    // users/{uid}: chỉ giữ mốc đồng bộ để document cha hiện trong trình xem database
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow create, update: if isOwner(userId) &&
+                               incoming().keys().hasOnly(['lastSyncAt']) &&
+                               incoming().lastSyncAt == request.time;
+    }
+
+    function isValidCareerProfile(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.targetClubName is string && data.targetClubName.size() >= 1 && data.targetClubName.size() <= 80 &&
+             data.targetClubId is string && data.targetClubId.size() >= 1 && data.targetClubId.size() <= 40 &&
+             data.playerPosition is string && data.playerPosition.size() >= 1 && data.playerPosition.size() <= 16 &&
+             data.statUpgradeMode in ['BY_POSITION', 'AUTO_OPTIMAL', 'CUSTOM_PRIORITY'] &&
+             data.customStatPriorityOrder is list && data.customStatPriorityOrder.size() <= 8 &&
+             data.playerStatsSerialized is string && data.playerStatsSerialized.size() <= 240 &&
+             data.conqueredTrophyIds is list && data.conqueredTrophyIds.size() <= 30 &&
+             data.powerPercent is int && data.powerPercent >= 40 && data.powerPercent <= 100 &&
+             data.curvePercent is int && data.curvePercent >= -95 && data.curvePercent <= 95 &&
+             data.intervalMs is int && data.intervalMs >= 600 && data.intervalMs <= 5000 &&
+             (data.ballOriginX is number) && data.ballOriginX >= 0.10 && data.ballOriginX <= 0.90 &&
+             (data.ballOriginY is number) && data.ballOriginY >= 0.20 && data.ballOriginY <= 0.92 &&
+             (data.targetX is number) && data.targetX >= 0.12 && data.targetX <= 0.88 &&
+             (data.targetY is number) && data.targetY >= 0.08 && data.targetY <= 0.65 &&
+             data.calibrationPreset is string && data.calibrationPreset.size() >= 1 && data.calibrationPreset.size() <= 32 &&
+             data.passShareTargetPercent is int && data.passShareTargetPercent >= 15 && data.passShareTargetPercent <= 60 &&
+             data.healthyLifestyleOnly is bool &&
+             data.autoStatUpgradeEnabled is bool &&
+             data.autoEntityVision is bool &&
+             data.autoDribbleLongShotCombo is bool &&
+             data.autoDistanceShotStyle is bool &&
+             data.balancePassShootEnabled is bool &&
+             data.trophyHunterEnabled is bool &&
+             data.prioritizeTop1Club is bool &&
+             data.useGeminiReasoning is bool &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/profiles/{profileId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(profileId);
+
+      allow create, update: if isOwner(userId) &&
+                               isValidId(profileId) &&
+                               incoming().keys().hasAll([
+                                 'userId', 'targetClubName', 'targetClubId', 'playerPosition',
+                                 'statUpgradeMode', 'customStatPriorityOrder', 'playerStatsSerialized',
+                                 'conqueredTrophyIds', 'powerPercent', 'curvePercent', 'intervalMs',
+                                 'ballOriginX', 'ballOriginY', 'targetX', 'targetY', 'calibrationPreset',
+                                 'passShareTargetPercent', 'healthyLifestyleOnly', 'autoStatUpgradeEnabled',
+                                 'autoEntityVision', 'autoDribbleLongShotCombo', 'autoDistanceShotStyle',
+                                 'balancePassShootEnabled', 'trophyHunterEnabled', 'prioritizeTop1Club',
+                                 'useGeminiReasoning', 'updatedAt'
+                               ]) &&
+                               incoming().keys().hasOnly([
+                                 'userId', 'targetClubName', 'targetClubId', 'playerPosition',
+                                 'statUpgradeMode', 'customStatPriorityOrder', 'playerStatsSerialized',
+                                 'conqueredTrophyIds', 'powerPercent', 'curvePercent', 'intervalMs',
+                                 'ballOriginX', 'ballOriginY', 'targetX', 'targetY', 'calibrationPreset',
+                                 'passShareTargetPercent', 'healthyLifestyleOnly', 'autoStatUpgradeEnabled',
+                                 'autoEntityVision', 'autoDribbleLongShotCombo', 'autoDistanceShotStyle',
+                                 'balancePassShootEnabled', 'trophyHunterEnabled', 'prioritizeTop1Club',
+                                 'useGeminiReasoning', 'updatedAt'
+                               ]) &&
+                               isValidCareerProfile(incoming(), userId);
+
+      allow delete: if isOwner(userId) && isValidId(profileId);
+    }
+  }
+}
