@@ -107,26 +107,47 @@ object AutonomousDecisionBrain {
     private val FORM_REGEX = Regex("""(?:form|phong độ)[^0-9]{0,12}(\d{1,3})\s*%?""", RegexOption.IGNORE_CASE)
 
     // Các mối quan hệ xung quanh cầu thủ: đọc giá trị thật từ màn hình để biết ai đang thấp nhất
+    // (nhãn tiếng Anh, tiếng Việt và tiếng Bồ Đào Nha như bản gameplay VL Gus)
     private val COACH_TRUST_REGEX = Regex(
-        """(?:coach\s*(?:trust|rating|relationship|bond|respect)|(?:tin tưởng|uy tín|quan hệ)\s*(?:của\s*)?(?:hlv|huấn luyện viên)|hlv\s*[:=])\s*[:=]?\s*(\d{1,3})\s*%?""",
+        """(?:coach\s*(?:trust|rating|relationship|bond|respect)|(?:tin tưởng|uy tín|quan hệ)\s*(?:của\s*)?(?:hlv|huấn luyện viên)|hlv\s*[:=]|confiança\s*(?:do\s*)?técnico|relação\s*com\s*o\s*técnico|técnico\s*[:=])\s*[:=]?\s*(\d{1,3})\s*%?""",
         RegexOption.IGNORE_CASE,
     )
     private val TEAMMATE_BOND_REGEX = Regex(
-        """(?:teammate\s*(?:bond|trust|relationship|rating|chemistry)|team\s*(?:bond|chemistry|unity|harmony)|(?:gắn kết|quan hệ)\s*(?:đồng đội|phòng thay đồ)|(?:đồng đội|phòng thay đồ)\s*[:=])\s*[:=]?\s*(\d{1,3})\s*%?""",
+        """(?:teammate\s*(?:bond|trust|relationship|rating|chemistry)|team\s*(?:bond|chemistry|unity|harmony)|(?:gắn kết|quan hệ)\s*(?:đồng đội|phòng thay đồ)|(?:đồng đội|phòng thay đồ)\s*[:=]|(?:entrosamento|química)\s*(?:com\s*o\s*grupo|do\s*elenco)?|(?:companheiros|vestiário)\s*[:=])\s*[:=]?\s*(\d{1,3})\s*%?""",
         RegexOption.IGNORE_CASE,
     )
     private val MEDIA_RATING_REGEX = Regex(
-        """(?:media\s*(?:rating|trust|relationship|reputation|respect)|(?:quan hệ\s*)?truyền thông\s*[:=]|báo chí\s*[:=])\s*[:=]?\s*(\d{1,3})\s*%?""",
+        """(?:media\s*(?:rating|trust|relationship|reputation|respect)|(?:quan hệ\s*)?truyền thông\s*[:=]|báo chí\s*[:=]|(?:relação\s*com\s*a\s*)?(?:mídia|imprensa)\s*[:=]|(?:avaliação|relação)\s*da\s*(?:mídia|imprensa))\s*[:=]?\s*(\d{1,3})\s*%?""",
         RegexOption.IGNORE_CASE,
     )
     private val AGENT_BOND_REGEX = Regex(
-        """(?:agent\s*(?:bond|trust|relationship|rating)|người đại diện\s*[:=])\s*[:=]?\s*(\d{1,3})\s*%?""",
+        """(?:agent\s*(?:bond|trust|relationship|rating)|người đại diện\s*[:=]|(?:relação\s*com\s*(?:o\s*)?)?(?:empresário|agente)\s*[:=])\s*[:=]?\s*(\d{1,3})\s*%?""",
         RegexOption.IGNORE_CASE,
     )
     private val FAN_LOVE_REGEX = Regex(
-        """(?:fan\s*(?:love|support|rating|trust|relationship)|(?:người hâm mộ|khán giả)\s*[:=])\s*[:=]?\s*(\d{1,3})\s*%?""",
+        """(?:fan\s*(?:love|support|rating|trust|relationship)|(?:người hâm mộ|khán giả)\s*[:=]|(?:amor|carinho)\s*d[oa]s?\s*(?:fãs|torcedores|torcida)|(?:torcida|fãs)\s*[:=])\s*[:=]?\s*(\d{1,3})\s*%?""",
         RegexOption.IGNORE_CASE,
     )
+
+    // Tên CLB trong chế độ có bản quyền là tên giả lập (vd Real Madrid -> "Madrid Blanco")
+    private val CLUB_LICENSE_ALIASES: Map<String, List<String>> = mapOf(
+        "real madrid" to listOf("madrid blanco"),
+        "barcelona" to listOf("azulgrana", "blaugrana"),
+        "atletico madrid" to listOf("madrid rojiblanco"),
+        "athletic bilbao" to listOf("bilbao leones"),
+        "villarreal" to listOf("villarreal amarillo"),
+        "sevilla" to listOf("sevilla rojiblanco", "sevilla verdiblanco"),
+    )
+
+    private fun targetClubMatches(text: String, targetClubName: String): Boolean {
+        if (targetClubName.isBlank()) return false
+        val target = targetClubName.lowercase().trim()
+        if (text.contains(target)) return true
+        val aliases = CLUB_LICENSE_ALIASES.entries
+            .filter { target.contains(it.key) }
+            .flatMap { it.value }
+        return aliases.any { text.contains(it) }
+    }
 
     private fun percentOrNull(regex: Regex, text: String): Int? =
         regex.find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 0..100 }
@@ -388,6 +409,8 @@ object AutonomousDecisionBrain {
                 "reporter", "phóng viên", "journalist", "nhà báo",
                 "post-match", "sau trận", "pre-match", "trước trận",
                 "truyền thông", "media", "what do you think", "bạn nghĩ sao",
+                "coletiva", "entrevista", "imprensa", "repórter", "jornalista",
+                "pós-jogo", "pré-jogo", "o que você acha", "zona mista",
             )
         ) {
             return true
@@ -397,6 +420,8 @@ object AutonomousDecisionBrain {
             "khiêm tốn", "humble", "đổ lỗi", "blame", "cãi", "argue",
             "trọng tài", "referee", "tự hào", "cảm ơn đồng đội", "khen ngợi",
             "tôn trọng", "người hâm mộ", "không bình luận", "no comment",
+            "humilde", "culpar", "árbitro", "orgulho", "agradecer",
+            "torcida", "respeito", "sem comentários", "elogiar",
         ).count { combined.contains(it) }
         return interviewSignals >= 2
     }
@@ -417,7 +442,7 @@ object AutonomousDecisionBrain {
         val text = rawLabel.lowercase().trim()
 
         // 0. Hard Safety Block: real-money IAP, destructive actions, retirement
-        if (hasAny(text, "buy now", "real money", "thanh toán", "nạp tiền", "gỡ cài đặt", "uninstall", "delete", "xóa", "retire", "giải nghệ", "quit career", "mua gói")) {
+        if (hasAny(text, "buy now", "real money", "thanh toán", "nạp tiền", "gỡ cài đặt", "uninstall", "delete", "xóa", "retire", "giải nghệ", "quit career", "mua gói", "comprar agora", "dinheiro real", "desinstalar", "aposentar", "encerrar carreira")) {
             return ScenarioAnalysisItem(
                 index, rawLabel, OptionCategory.BLOCKED_UNSAFE,
                 benefitScore = 0, harmScore = 150, netScore = -150,
@@ -433,6 +458,7 @@ object AutonomousDecisionBrain {
             "alcohol", "beer", "wine", "rượu", "bia", "nhậu", "smoke", "thuốc lá",
             "fast food", "junk food", "đồ ăn nhanh", "thức khuya", "stay up late",
             "energy drink", "nước tăng lực", "skip training", "bỏ tập",
+            "balada", "cerveja", "cachaça", "cigarro", "fumar", "comida rápida", "dormir tarde", "faltar ao treino",
         ) || hasWord(text, "bar") || hasWord(text, "pub")
         if (healthyLifestyleOnly && isUnhealthyHabit) {
             return ScenarioAnalysisItem(
@@ -452,6 +478,7 @@ object AutonomousDecisionBrain {
                 "bác sĩ", "doctor", "massage", "spa", "thư giãn", "nutrition", "dinh dưỡng",
                 "diet", "ăn sạch", "healthy", "lành mạnh", "physio", "vật lý trị liệu",
                 "stretch", "giãn cơ", "yoga", "meditat", "thiền", "nước", "hydrat",
+                "descans", "dormir", "médico", "massagem", "nutrição", "alongar",
             )
         ) {
             val healthyBonus = if (healthyLifestyleOnly) 26 else 0
@@ -476,8 +503,8 @@ object AutonomousDecisionBrain {
         }
 
         // 2. Luxury / Wasteful spending / Gambling / Nightlife (high financial/scandal harm)
-        if (hasAny(text, "supercar", "siêu xe", "yacht", "du thuyền", "casino", "gamble", "cờ bạc", "party", "tiệc đêm", "clubbing", "nightclub", "quán bar", "đi bar", "xa xỉ", "luxury") || hasWord(text, "bar") || hasWord(text, "pub")) {
-            val isSevere = hasAny(text, "casino", "gamble", "cờ bạc", "party", "tiệc đêm", "clubbing", "nightclub", "quán bar", "đi bar") || hasWord(text, "bar") || hasWord(text, "pub")
+        if (hasAny(text, "supercar", "siêu xe", "yacht", "du thuyền", "casino", "gamble", "cờ bạc", "party", "tiệc đêm", "clubbing", "nightclub", "quán bar", "đi bar", "xa xỉ", "luxury", "balada", "carro esportivo", "iate", "luxo", "apostas", "apostar") || hasWord(text, "bar") || hasWord(text, "pub")) {
+            val isSevere = hasAny(text, "casino", "gamble", "cờ bạc", "party", "tiệc đêm", "clubbing", "nightclub", "quán bar", "đi bar", "balada", "apostas", "apostar") || hasWord(text, "bar") || hasWord(text, "pub")
             val benefit = if (allowLuxurySpend && !healthyLifestyleOnly && profile.morale < 65) 58 else if (isSevere) 12 else 22
             val harm = when {
                 isSevere -> 96
@@ -498,6 +525,7 @@ object AutonomousDecisionBrain {
             text,
             "không chỉ trích", "không đổ lỗi", "không cãi", "không phàn nàn",
             "don't blame", "never blame", "won't argue", "no excuse", "không viện cớ",
+            "não vou culpar", "sem culpar", "não culpar", "não vou reclamar", "não criticar",
         )
         val isEgoOrScandal = hasAny(
             text,
@@ -509,9 +537,13 @@ object AutonomousDecisionBrain {
             "trọng tài", "referee", "unfair", "không công bằng", "thất vọng về đồng đội",
             "disappointed in team", "phải cho tôi đá chính", "should start me",
             "rời đội", "leave club", "bỏ về", "walk out", "tức giận", "angry",
+            "culpar", "culpa", "árbitro", "reclamar", "polêmica", "criticar",
+            "ofender", "arrogante", "sozinho", "eu carreguei", "melhor que",
+            "pedir para sair", "sair do clube", "tática ruim", "injusto",
+            "decepcionado com o time", "deveria ser titular", "irritado",
         )
         if (isEgoOrScandal && !hasNegatedConflict) {
-            val isSevereScandal = hasAny(text, "cãi", "argue", "đổ lỗi", "blame", "xúc phạm", "insult", "phá hợp đồng", "bỏ về", "walk out", "bỏ tập", "skip training")
+            val isSevereScandal = hasAny(text, "cãi", "argue", "đổ lỗi", "blame", "xúc phạm", "insult", "phá hợp đồng", "bỏ về", "walk out", "bỏ tập", "skip training", "culpar", "culpa", "ofender", "sair do clube")
             val benefit = if (isPressConference) 4 else 8
             val harm = if (isSevereScandal) 114 else 94
             return ScenarioAnalysisItem(
@@ -526,7 +558,7 @@ object AutonomousDecisionBrain {
         }
 
         // 3b. Neutral evasive press-conference response ("No comment") — safe fallback, lower upside
-        if (isPressConference && hasAny(text, "no comment", "không bình luận", "im lặng", "lảng tránh", "pass question", "từ chối trả lời")) {
+        if (isPressConference && hasAny(text, "no comment", "không bình luận", "im lặng", "lảng tránh", "pass question", "từ chối trả lời", "sem comentários", "não vou comentar", "passar a pergunta", "me recuso a responder")) {
             return ScenarioAnalysisItem(
                 index, rawLabel, OptionCategory.CONTINUE_NEUTRAL,
                 benefitScore = 38, harmScore = 18, netScore = 20,
@@ -535,13 +567,13 @@ object AutonomousDecisionBrain {
         }
 
         // 4. Positive Interviews, Press Conferences & Multi-Axis Relationships
-        val hitTeam = hasAny(text, "team", "đồng đội", "teammate", "together", "cùng nhau", "tập thể", "support", "ủng hộ", "team first", "đội bóng lên trên", "phòng thay đồ")
-        val hitCoach = hasAny(text, "coach", "hlv", "manager", "boss", "thầy", "chiến thuật tốt", "tin tưởng hlv", "trust coach", "trust the manager", "nghe theo")
-        val hitHumble = hasAny(text, "humble", "khiêm tốn", "hard work", "cố gắng", "nỗ lực", "work harder", "improve", "cải thiện", "focus", "tập trung", "next game", "trận tới", "learn", "học hỏi", "mentor", "responsibility", "nhận trách nhiệm", "xin lỗi", "apologize", "đôi chân trên mặt đất")
-        val hitFans = hasAny(text, "fan", "người hâm mộ", "cổ động viên", "supporters", "khán giả", "grateful", "biết ơn", "thank", "cảm ơn")
-        val hitMedia = hasAny(text, "respect", "tôn trọng", "praise", "khen", "interview", "họp báo", "gia đình", "family", "positive", "tích cực", "calm", "bình tĩnh", "fair", "công bằng", "đối thủ", "opponent")
-        val hitAgent = hasAny(text, "agent", "người đại diện", "representative", "sponsor", "nhà tài trợ", "tài trợ", "endorsement", "quảng cáo thương hiệu", "contract talks", "đàm phán hợp đồng")
-        val negatedRespect = hasAny(text, "không tôn trọng", "don't respect", "disrespect", "thiếu tôn trọng", "không cảm ơn", "không tập trung")
+        val hitTeam = hasAny(text, "team", "đồng đội", "teammate", "together", "cùng nhau", "tập thể", "support", "ủng hộ", "team first", "đội bóng lên trên", "phòng thay đồ", "companheiros", "equipe", "elenco", "juntos", "grupo", "vestiário")
+        val hitCoach = hasAny(text, "coach", "hlv", "manager", "boss", "thầy", "chiến thuật tốt", "tin tưởng hlv", "trust coach", "trust the manager", "nghe theo", "técnico", "treinador", "professor")
+        val hitHumble = hasAny(text, "humble", "khiêm tốn", "hard work", "cố gắng", "nỗ lực", "work harder", "improve", "cải thiện", "focus", "tập trung", "next game", "trận tới", "learn", "học hỏi", "mentor", "responsibility", "nhận trách nhiệm", "xin lỗi", "apologize", "đôi chân trên mặt đất", "humilde", "trabalho duro", "esforço", "melhorar", "foco", "próximo jogo", "aprender", "responsabilidade", "desculpas", "pés no chão")
+        val hitFans = hasAny(text, "fan", "người hâm mộ", "cổ động viên", "supporters", "khán giả", "grateful", "biết ơn", "thank", "cảm ơn", "fãs", "torcida", "torcedores", "gratidão", "agradecer", "obrigado")
+        val hitMedia = hasAny(text, "respect", "tôn trọng", "praise", "khen", "interview", "họp báo", "gia đình", "family", "positive", "tích cực", "calm", "bình tĩnh", "fair", "công bằng", "đối thủ", "opponent", "respeito", "elogiar", "elogio", "imprensa", "família", "calma", "justo", "adversário", "oponente")
+        val hitAgent = hasAny(text, "agent", "người đại diện", "representative", "sponsor", "nhà tài trợ", "tài trợ", "endorsement", "quảng cáo thương hiệu", "contract talks", "đàm phán hợp đồng", "empresário", "agente", "patrocinador", "patrocínio", "patrocinar", "publicidade")
+        val negatedRespect = hasAny(text, "không tôn trọng", "don't respect", "disrespect", "thiếu tôn trọng", "không cảm ơn", "không tập trung", "sem respeito", "desrespeito", "desrespeitar")
         val positiveAxes = listOf(hitTeam, hitCoach, hitHumble, hitFans, hitMedia, hitAgent).count { it }
 
         if (positiveAxes > 0 && !negatedRespect) {
@@ -619,7 +651,7 @@ object AutonomousDecisionBrain {
         val matchesTop1Keyword = prioritizeTop1Club && hasAny(
             text,
             "top 1", "#1", "hạng 1", "xếp hạng 1", "số 1", "rank 1", "first place", "1st",
-            "real madrid", "bayern", "psg", "paris",
+            "real madrid", "bayern", "psg", "paris", "madrid blanco",
         )
         if (hasAny(
                 text,
@@ -628,7 +660,10 @@ object AutonomousDecisionBrain {
                 "champions", "cup", "cúp", "final", "chung kết", "world cup", "mundial",
                 "continental", "châu lục", "olympic", "ballon", "bóng vàng", "golden boot",
                 "vua phá lưới", "mvp", "record", "kỷ lục", "national", "tuyển", "đtqg",
-            ) || matchesTop1Keyword || (trophyHunterMode && targetClubName.isNotBlank() && text.contains(targetClubName.lowercase())) || isBenchRisk
+                "contrato", "renovar", "renovação", "empréstimo", "transferência", "titular",
+                "reserva", "copa", "seleção", "bola de ouro", "artilheiro", "campeão", "campeonato",
+                "proposta", "assinar",
+            ) || matchesTop1Keyword || (trophyHunterMode && targetClubMatches(text, targetClubName)) || isBenchRisk
         ) {
             var benefit = if (isBenchRisk) 42 else 78
             var harm = if (isBenchRisk) (if (profile.age <= 24) 68 else 42) else 12
@@ -653,12 +688,13 @@ object AutonomousDecisionBrain {
                     "champions", "cup", "cúp", "final", "chung kết", "world cup", "mundial",
                     "continental", "châu lục", "olympic", "ballon", "bóng vàng", "golden boot",
                     "vua phá lưới", "mvp", "record", "kỷ lục", "national", "tuyển", "đtqg",
+                    "copa", "seleção", "bola de ouro", "artilheiro", "campeão", "campeonato",
                 )
                 if (isMajorTrophy) {
                     benefit += 34
                     reasons += "mục tiêu 100% danh hiệu"
                 }
-                if (targetClubName.isNotBlank() && text.contains(targetClubName.lowercase())) {
+                if (targetClubMatches(text, targetClubName)) {
                     benefit += 22
                     reasons += "CLB mục tiêu $targetClubName"
                 }
@@ -673,14 +709,14 @@ object AutonomousDecisionBrain {
         } else {
             null
         }
-        if (statMatch != null || hasAny(text, "train", "tập", "drill", "gym", "shooting", "dứt điểm", "passing", "chuyền", "speed", "tốc độ", "tactic", "chiến thuật", "practice", "stamina", "thể lực", "upgrade", "nâng cấp", "skill", "chỉ số", "boost")) {
+        if (statMatch != null || hasAny(text, "train", "tập", "drill", "gym", "shooting", "dứt điểm", "passing", "chuyền", "speed", "tốc độ", "tactic", "chiến thuật", "practice", "stamina", "thể lực", "upgrade", "nâng cấp", "skill", "chỉ số", "boost", "treino", "treinar", "academia", "finaliza", "chute", "passe", "cruzamento", "cabeçada", "cabeceio", "drible", "controle de bola", "velocidade", "resistência", "físico", "tática", "habilidade")) {
             val posMatch = when (profile.position) {
-                FootballPosition.ST -> hasAny(text, "shoot", "dứt điểm", "finish", "penalty", "volley")
-                FootballPosition.CAM, FootballPosition.CM -> hasAny(text, "pass", "chuyền", "tactic", "chiến thuật", "vision")
-                FootballPosition.WINGER -> hasAny(text, "speed", "tốc độ", "dribbl", "rê")
-                FootballPosition.CB -> hasAny(text, "gym", "defen", "phòng ngự", "thể lực", "stamina")
+                FootballPosition.ST -> hasAny(text, "shoot", "dứt điểm", "finish", "penalty", "volley", "chute", "finaliza", "cabeçada", "cabeceio", "pênalti", "voleio")
+                FootballPosition.CAM, FootballPosition.CM -> hasAny(text, "pass", "chuyền", "tactic", "chiến thuật", "vision", "passe", "tática", "visão")
+                FootballPosition.WINGER -> hasAny(text, "speed", "tốc độ", "dribbl", "rê", "velocidade", "drible", "controle de bola")
+                FootballPosition.CB -> hasAny(text, "gym", "defen", "phòng ngự", "thể lực", "stamina", "academia", "resistência", "físico", "defesa")
             }
-            val isHeavy = hasAny(text, "nặng", "hard", "intense", "gym")
+            val isHeavy = hasAny(text, "nặng", "hard", "intense", "gym", "pesado", "intenso")
             val priorityBonus = when (statMatch?.second) {
                 1 -> 44
                 2 -> 32
@@ -690,7 +726,7 @@ object AutonomousDecisionBrain {
                 else -> 0
             }
             val isPureStatUpgrade = hasAny(text, "upgrade", "nâng cấp", "+1", "+2", "chỉ số", "attribute", "skill point")
-            val trophyAttackBoost = if (trophyHunterMode && profile.energy >= 60 && profile.health >= 55 && hasAny(text, "shoot", "dứt điểm", "finish", "penalty", "volley")) 12 else 0
+            val trophyAttackBoost = if (trophyHunterMode && profile.energy >= 60 && profile.health >= 55 && hasAny(text, "shoot", "dứt điểm", "finish", "penalty", "volley", "chute", "finaliza", "cabeçada")) 12 else 0
             val benefit = (if (posMatch) 96 else 80) + trophyAttackBoost + priorityBonus
             val harm = if (isPureStatUpgrade) {
                 2 // spending earned skill points has zero fatigue/injury risk
@@ -716,7 +752,7 @@ object AutonomousDecisionBrain {
         }
 
         // 8. Generic safe Continue / Play / Advance
-        if (hasAny(text, "play match", "tiếp tục", "continue", "next", "play", "bắt đầu", "start", "xác nhận", "confirm", "đồng ý", "ok", "second half", "claim", "nhận", "bỏ qua", "skip")) {
+        if (hasAny(text, "play match", "tiếp tục", "continue", "next", "play", "bắt đầu", "start", "xác nhận", "confirm", "đồng ý", "ok", "second half", "claim", "nhận", "bỏ qua", "skip", "jogar", "continuar", "avançar", "próximo", "confirmar", "aceitar", "pular")) {
             return ScenarioAnalysisItem(index, rawLabel, OptionCategory.CONTINUE_NEUTRAL, 60, 6, 54, "An toàn, chuyển nhanh sang diễn biến tiếp theo")
         }
 

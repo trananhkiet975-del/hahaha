@@ -26,42 +26,42 @@ enum class PlayerStatAttribute(
     FINISHING(
         "FIN",
         "Dứt điểm",
-        listOf("finish", "dứt điểm", "shooting", "sút bóng", "accuracy", "chính xác", "composure"),
+        listOf("finish", "dứt điểm", "shooting", "sút bóng", "accuracy", "chính xác", "composure", "chute", "finaliza", "cabeçada", "cabeceio"),
     ),
     SHOT_POWER(
         "POW",
         "Lực sút xa",
-        listOf("shot power", "lực sút", "long shot", "sút xa", "power", "volley", "vô lê", "đại bác"),
+        listOf("shot power", "lực sút", "long shot", "sút xa", "power", "volley", "vô lê", "đại bác", "potência", "chute de longe", "voleio"),
     ),
     CURVE_FREE_KICK(
         "CRV",
         "Xoáy & Sút phạt",
-        listOf("curve", "curl", "xoáy", "free kick", "sút phạt", "finesse", "cứa lòng", "penalty"),
+        listOf("curve", "curl", "xoáy", "free kick", "sút phạt", "finesse", "cứa lòng", "penalty", "efeito", "cobrança de falta", "pênalti"),
     ),
     DRIBBLING(
         "DRB",
         "Rê bóng",
-        listOf("dribbl", "rê bóng", "agility", "khéo léo", "ball control", "kiểm soát", "balance", "thăng bằng"),
+        listOf("dribbl", "rê bóng", "agility", "khéo léo", "ball control", "kiểm soát", "balance", "thăng bằng", "drible", "controle de bola", "agilidade", "equilíbrio"),
     ),
     SPEED(
         "SPD",
         "Tốc độ",
-        listOf("speed", "pace", "tốc độ", "sprint", "bứt tốc", "acceleration", "tăng tốc"),
+        listOf("speed", "pace", "tốc độ", "sprint", "bứt tốc", "acceleration", "tăng tốc", "velocidade", "arranque", "aceleração"),
     ),
     PASSING(
         "PAS",
         "Chuyền & Tầm nhìn",
-        listOf("pass", "chuyền", "vision", "tầm nhìn", "crossing", "tạt", "tactic", "chiến thuật", "assist"),
+        listOf("pass", "chuyền", "vision", "tầm nhìn", "crossing", "tạt", "tactic", "chiến thuật", "assist", "passe", "cruzamento", "tática", "visão"),
     ),
     STAMINA(
         "STM",
         "Thể lực bền bỉ",
-        listOf("stamina", "thể lực", "endurance", "bền bỉ", "fitness", "cardio", "chạy bền"),
+        listOf("stamina", "thể lực", "endurance", "bền bỉ", "fitness", "cardio", "chạy bền", "resistência", "fôlego"),
     ),
     STRENGTH_DEF(
         "PHY",
         "Thể chất & Thủ",
-        listOf("strength", "sức mạnh", "physical", "gym", "defend", "phòng ngự", "tackle", "heading", "đánh đầu", "thể chất"),
+        listOf("strength", "sức mạnh", "physical", "gym", "defend", "phòng ngự", "tackle", "heading", "đánh đầu", "thể chất", "força física", "academia", "defesa", "desarme", "marcação"),
     ),
 }
 
