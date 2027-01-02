@@ -30,16 +30,39 @@ service cloud.firestore {
                                incoming().lastSyncAt == request.time;
     }
 
+    function isValidStatOrder(list) {
+      return list is list &&
+             list.size() <= 8 &&
+             list.toSet().hasOnly([
+               'FINISHING', 'SHOT_POWER', 'CURVE_FREE_KICK', 'DRIBBLING',
+               'SPEED', 'PASSING', 'STAMINA', 'STRENGTH_DEF'
+             ]) &&
+             list.toSet().size() == list.size();
+    }
+
+    function isValidTrophyList(list) {
+      return list is list &&
+             list.size() <= 30 &&
+             list.toSet().hasOnly([
+               'all_time_scorer', 'assist_king', 'ballon_dor', 'champions', 'conference',
+               'continental_nt', 'copa', 'copaliga', 'europa', 'golden_boot', 'golden_boy',
+               'intercontinental', 'liga', 'mundial', 'mundialito', 'mvp_season',
+               'olimpicos', 'supercopa', 'supereuropa'
+             ]) &&
+             list.toSet().size() == list.size();
+    }
+
     function isValidCareerProfile(data, userId) {
       return data.userId is string &&
              data.userId == userId &&
              data.targetClubName is string && data.targetClubName.size() >= 1 && data.targetClubName.size() <= 80 &&
              data.targetClubId is string && data.targetClubId.size() >= 1 && data.targetClubId.size() <= 40 &&
-             data.playerPosition is string && data.playerPosition.size() >= 1 && data.playerPosition.size() <= 16 &&
+             data.playerPosition in ['ST', 'CAM', 'WINGER', 'CM', 'CB'] &&
              data.statUpgradeMode in ['BY_POSITION', 'AUTO_OPTIMAL', 'CUSTOM_PRIORITY'] &&
-             data.customStatPriorityOrder is list && data.customStatPriorityOrder.size() <= 8 &&
+             isValidStatOrder(data.customStatPriorityOrder) &&
              data.playerStatsSerialized is string && data.playerStatsSerialized.size() <= 240 &&
-             data.conqueredTrophyIds is list && data.conqueredTrophyIds.size() <= 30 &&
+             data.playerStatsSerialized.matches('^[0-9A-Z_|:,]*$') &&
+             isValidTrophyList(data.conqueredTrophyIds) &&
              data.powerPercent is int && data.powerPercent >= 40 && data.powerPercent <= 100 &&
              data.curvePercent is int && data.curvePercent >= -95 && data.curvePercent <= 95 &&
              data.intervalMs is int && data.intervalMs >= 600 && data.intervalMs <= 5000 &&
@@ -47,7 +70,7 @@ service cloud.firestore {
              (data.ballOriginY is number) && data.ballOriginY >= 0.20 && data.ballOriginY <= 0.92 &&
              (data.targetX is number) && data.targetX >= 0.12 && data.targetX <= 0.88 &&
              (data.targetY is number) && data.targetY >= 0.08 && data.targetY <= 0.65 &&
-             data.calibrationPreset is string && data.calibrationPreset.size() >= 1 && data.calibrationPreset.size() <= 32 &&
+             data.calibrationPreset in ['RATIO_16_9', 'RATIO_19_5_9', 'RATIO_20_9', 'RATIO_21_9', 'CUSTOM'] &&
              data.passShareTargetPercent is int && data.passShareTargetPercent >= 15 && data.passShareTargetPercent <= 60 &&
              data.healthyLifestyleOnly is bool &&
              data.autoStatUpgradeEnabled is bool &&

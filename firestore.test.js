@@ -89,6 +89,43 @@ test("rejects other users, extra fields and out-of-range values", async () => {
   await assertFails(profileRef(db, ALICE).set({ ...profile(ALICE), powerPercent: 101 }));
 });
 
+test("rejects invalid enums, list items and serialized stats", async () => {
+  const db = testEnv.authenticatedContext(ALICE).firestore();
+  const invalidPatches = [
+    { playerPosition: "GK" },
+    { calibrationPreset: "UNKNOWN_PRESET" },
+    { statUpgradeMode: "ANYTHING" },
+    { customStatPriorityOrder: ["FINISHING", "HACK_STAT"] },
+    { customStatPriorityOrder: [123] },
+    { customStatPriorityOrder: ["FINISHING", "FINISHING"] },
+    { customStatPriorityOrder: ["FINISHING", "SHOT_POWER", "CURVE_FREE_KICK", "DRIBBLING", "SPEED", "PASSING", "STAMINA", "STRENGTH_DEF", "FINISHING"] },
+    { conqueredTrophyIds: ["liga", "not_a_real_trophy"] },
+    { conqueredTrophyIds: [42] },
+    { conqueredTrophyIds: ["liga", "liga"] },
+    { playerStatsSerialized: "<script>alert(1)</script>" },
+  ];
+  for (const patch of invalidPatches) {
+    await assertFails(profileRef(db, ALICE).set({ ...profile(ALICE), ...patch }));
+  }
+});
+
+test("accepts valid enum values and all known trophy ids", async () => {
+  const db = testEnv.authenticatedContext(ALICE).firestore();
+  const trophies = [
+    "all_time_scorer", "assist_king", "ballon_dor", "champions", "conference",
+    "continental_nt", "copa", "copaliga", "europa", "golden_boot", "golden_boy",
+    "intercontinental", "liga", "mundial", "mundialito", "mvp_season",
+    "olimpicos", "supercopa", "supereuropa",
+  ];
+  for (const position of ["ST", "CAM", "WINGER", "CM", "CB"]) {
+    await assertSucceeds(profileRef(db, ALICE).set({
+      ...profile(ALICE),
+      playerPosition: position,
+      conqueredTrophyIds: trophies,
+    }));
+  }
+});
+
 test("user document only accepts the server sync time", async () => {
   const db = testEnv.authenticatedContext(ALICE).firestore();
   const ref = db.collection("users").doc(ALICE);
