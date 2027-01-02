@@ -2,6 +2,7 @@ package com.example.autoplay
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Path
@@ -43,6 +44,8 @@ class GameAccessibilityService : AccessibilityService() {
     private var lastCornerWasRight: Boolean? = null
     private var lastSimSpeedTapMs = 0L
     private val safetyGate = BotSafetyGate()
+    private val selfHealing = SelfHealingRecovery()
+    private var pendingLearnKey: String? = null
     private var lastStableState: LegacyGameState? = null
     private var sameStateCount = 0
     @Volatile private var stepInFlight = false
@@ -51,6 +54,9 @@ class GameAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         AutoPlayController.loadConfigIfNeeded(this)
+        selfHealing.load(
+            getSharedPreferences(SELF_HEAL_PREFS, Context.MODE_PRIVATE).getString(KEY_LEARNED_COMMANDS, null),
+        )
         AutoPlayController.setAccessibilityConnected(true)
         AutoPlayController.recordLog("Trợ năng đã kết nối", "Sẵn sàng phân tích HSV và tự động chơi Football Legacy", false)
 
@@ -91,6 +97,8 @@ class GameAccessibilityService : AccessibilityService() {
     private fun startAutoLoop() {
         stopAutoLoop()
         safetyGate.reset()
+        selfHealing.reset()
+        pendingLearnKey = null
         lastStableState = null
         sameStateCount = 0
         loopJob = serviceScope.launch {
@@ -112,6 +120,8 @@ class GameAccessibilityService : AccessibilityService() {
         loopJob?.cancel()
         loopJob = null
         safetyGate.reset()
+        selfHealing.reset()
+        pendingLearnKey = null
         lastStableState = null
         sameStateCount = 0
     }
@@ -209,6 +219,9 @@ class GameAccessibilityService : AccessibilityService() {
         ) {
             return 210L
         }
+        if (metrics.state != LegacyGameState.UNKNOWN_TRANSITION) {
+            confirmPendingLearn()
+        }
 
         val (w, h) = getScreenSizePx()
         val jitterRef = cfg.jitterPxRef
@@ -282,15 +295,38 @@ class GameAccessibilityService : AccessibilityService() {
                         BotSafetyGate.UnknownAction.BLIND_TAP -> Unit
                     }
                 }
-                // Ported smart transition fallback
+                // Tự phục hồi: lệnh đã học → chuyển cảnh mặc định → chờ quét lại → dừng an toàn
+                val screenKey = if (autoRunning) unknownScreenKey() else null
+                val decision = screenKey?.let { selfHealing.nextDecision(it) }
+                if (decision != null) {
+                    if (decision.step == SelfHealingRecovery.Step.WAIT_AND_RESCAN) {
+                        AutoPlayController.recordLog(
+                            "Màn hình lạ: chờ quét lại",
+                            "Lần thử ${decision.attempt}/${selfHealing.maxAttempts()} cho màn hình này",
+                            false,
+                        )
+                        return decision.waitMs
+                    }
+                    if (decision.step == SelfHealingRecovery.Step.STOP) {
+                        selfHealing.onRecognized()
+                        AutoPlayController.setAutoPlaying(false, "Màn hình lạ quá lâu, bot tự dừng để an toàn")
+                        return 800L
+                    }
+                }
+                val learned = if (decision?.step == SelfHealingRecovery.Step.LEARNED_COMMAND) {
+                    screenKey?.let { selfHealing.recall(it) }
+                } else {
+                    null
+                }
+                // Ported smart transition fallback (dùng lại cho cả lệnh đã học)
                 tapWithJitter(
                     refX(360f, w),
                     refY(1120f, h),
                     jitterRef,
                     w,
                     h,
-                    "Chuyển cảnh: Second Half / Continue",
-                    "Tọa độ (360, 1120) theo tỷ lệ",
+                    if (learned != null) "Lệnh đã học: chuyển cảnh" else "Chuyển cảnh: Second Half / Continue",
+                    if (learned != null) "Đã dùng thành công ${learned.successCount} lần" else "Tọa độ (360, 1120) theo tỷ lệ",
                 )
                 delay(240L)
                 tapWithJitter(
@@ -302,8 +338,49 @@ class GameAccessibilityService : AccessibilityService() {
                     "Chuyển cảnh: Phỏng vấn / Hội thoại",
                     "Tọa độ (360, 950) theo tỷ lệ",
                 )
+                if (screenKey != null && decision != null) {
+                    pendingLearnKey = screenKey
+                    AutoPlayController.recordLog(
+                        if (learned != null) "Dùng lệnh đã học" else "Thử lệnh chuyển cảnh",
+                        "Màn hình lạ • lần thử ${decision.attempt}/${selfHealing.maxAttempts()}",
+                        false,
+                    )
+                }
                 460L
             }
+        }
+    }
+
+    /** Chữ ký màn hình lạ từ chữ đang hiển thị để nhận ra lần sau gặp lại. */
+    private fun unknownScreenKey(): String {
+        val root = rootInActiveWindow ?: return "blank"
+        val texts = mutableListOf<String>()
+        collectScreenContext(root, texts, mutableListOf())
+        return SelfHealingRecovery.screenKey(texts)
+    }
+
+    /** Vừa thoát màn hình lạ: ghi nhớ lệnh chuyển cảnh vừa dùng nếu thành công. */
+    private fun confirmPendingLearn() {
+        selfHealing.onRecognized()
+        val key = pendingLearnKey ?: return
+        pendingLearnKey = null
+        val changed = selfHealing.learn(
+            screenKey = key,
+            label = "Chuyển cảnh",
+            firstRefX = 360f,
+            firstRefY = 1120f,
+            secondRefX = 360f,
+            secondRefY = 950f,
+        )
+        if (changed) {
+            getSharedPreferences(SELF_HEAL_PREFS, Context.MODE_PRIVATE).edit()
+                .putString(KEY_LEARNED_COMMANDS, selfHealing.encode())
+                .apply()
+            AutoPlayController.recordLog(
+                "Đã học lệnh chuyển cảnh",
+                "Lần sau gặp màn hình lạ này bot sẽ xử lý nhanh hơn",
+                false,
+            )
         }
     }
 
@@ -1122,6 +1199,8 @@ class GameAccessibilityService : AccessibilityService() {
         private const val TAG = "GameA11yService"
         private const val REF_W = 720f
         private const val REF_H = 1280f
+        private const val SELF_HEAL_PREFS = "playforge_self_heal"
+        private const val KEY_LEARNED_COMMANDS = "learned_commands_v1"
         @Volatile var instance: GameAccessibilityService? = null
     }
 }
