@@ -79,6 +79,12 @@ class CrossDecisionTest {
     }
 
     @Test
+    fun allInOneStateReflectsCrossToggle() {
+        assertTrue(AutoPlayConfig().isAllInOneEnabled)
+        assertFalse(AutoPlayConfig(autoCrossFromWide = false).isAllInOneEnabled)
+    }
+
+    @Test
     fun crossCanBeDisabledByConfig() {
         val plan = FieldTacticalPlanner.planFromEntities(
             entities = wideWingEntities(),

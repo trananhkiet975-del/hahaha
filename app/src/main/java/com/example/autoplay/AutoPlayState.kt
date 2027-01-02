@@ -103,7 +103,7 @@ data class AutoPlayConfig(
     val useGeminiReasoning: Boolean = false, // optional cloud Gemini tactical reasoning
 ) {
     val isAllInOneEnabled: Boolean
-        get() = autoEntityVision && autoDribbleLongShotCombo && autoDistanceShotStyle && balancePassShootEnabled && requireCertainGoalToShoot
+        get() = autoEntityVision && autoDribbleLongShotCombo && autoDistanceShotStyle && autoCrossFromWide && balancePassShootEnabled && requireCertainGoalToShoot
 }
 
 data class AutoPlayRuntimeState(
@@ -163,6 +163,7 @@ object AutoPlayController {
     private const val KEY_PLAYER_STATS = "player_stats_serialized"
     private const val KEY_PLAYER_POSITION = "player_position"
     private const val KEY_DISTANCE_SHOT = "auto_distance_shot"
+    private const val KEY_AUTO_CROSS = "auto_cross_from_wide"
     private const val KEY_BALANCE_PASS_SHOOT = "balance_pass_shoot"
     private const val KEY_PASS_TARGET_PCT = "pass_target_pct"
     private const val KEY_REQUIRE_CERTAIN_GOAL = "require_certain_goal_to_shoot"
@@ -247,6 +248,7 @@ object AutoPlayController {
             statUpgradeMode = StatUpgradeMode.entries.firstOrNull { it.name == upgradeModeName } ?: StatUpgradeMode.BY_POSITION,
             customStatPriorityOrder = savedOrder,
             autoDistanceShotStyle = prefs.getBoolean(KEY_DISTANCE_SHOT, true),
+            autoCrossFromWide = prefs.getBoolean(KEY_AUTO_CROSS, true),
             balancePassShootEnabled = prefs.getBoolean(KEY_BALANCE_PASS_SHOOT, true),
             passShareTargetPercent = prefs.getInt(KEY_PASS_TARGET_PCT, 38).coerceIn(15, 60),
             requireCertainGoalToShoot = prefs.getBoolean(KEY_REQUIRE_CERTAIN_GOAL, true),
@@ -316,6 +318,7 @@ object AutoPlayController {
             .putString(KEY_STAT_UPGRADE_MODE, updated.statUpgradeMode.name)
             .putString(KEY_CUSTOM_STAT_ORDER, updated.customStatPriorityOrder.joinToString(",") { it.name })
             .putBoolean(KEY_DISTANCE_SHOT, updated.autoDistanceShotStyle)
+            .putBoolean(KEY_AUTO_CROSS, updated.autoCrossFromWide)
             .putBoolean(KEY_BALANCE_PASS_SHOOT, updated.balancePassShootEnabled)
             .putInt(KEY_PASS_TARGET_PCT, updated.passShareTargetPercent)
             .putBoolean(KEY_REQUIRE_CERTAIN_GOAL, updated.requireCertainGoalToShoot)
@@ -623,6 +626,7 @@ object AutoPlayController {
                 targetX = solution.targetX.coerceIn(0.15f, 0.85f),
                 targetY = solution.targetY.coerceIn(0.10f, 0.55f),
                 autoDistanceShotStyle = true,
+                autoCrossFromWide = true,
                 autoEntityVision = true,
                 autoDribbleLongShotCombo = true,
                 balancePassShootEnabled = true,
@@ -641,6 +645,7 @@ object AutoPlayController {
                 autoEntityVision = true,
                 autoDribbleLongShotCombo = true,
                 autoDistanceShotStyle = true,
+                autoCrossFromWide = true,
                 balancePassShootEnabled = true,
                 autoOffPitchLife = true,
                 autoFastForwardSim = true,
