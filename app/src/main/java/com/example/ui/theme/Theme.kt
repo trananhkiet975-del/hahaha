@@ -17,13 +17,14 @@ private val PlayForgeColorScheme = darkColorScheme(
     secondaryContainer = CyberAmber.copy(alpha = 0.18f),
     onSecondaryContainer = CyberAmber,
     tertiary = EmeraldMint,
-    onTertiary = OnCyan,
+    onTertiary = OnMint,
     background = MidnightBg,
     onBackground = TextPrimary,
     surface = SurfaceSlate,
     onSurface = TextPrimary,
     surfaceVariant = SurfaceElevated,
     onSurfaceVariant = TextSecondary,
+    surfaceTint = ElectricCyan,
     surfaceContainerLowest = MidnightBg,
     surfaceContainerLow = SurfaceSlate,
     surfaceContainer = SurfaceElevated,
@@ -38,10 +39,10 @@ private val PlayForgeColorScheme = darkColorScheme(
 )
 
 private val PlayForgeShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(28.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(30.dp),
 )
 
 @Composable

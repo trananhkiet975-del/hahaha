@@ -2,6 +2,9 @@ package com.example.ui.components
 
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -60,6 +63,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -353,15 +357,58 @@ fun TrophyConquestPanel() {
             }
         }
 
-        // 2. Sub-tab chips
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PackSubTab.entries.forEach { tab ->
-                FilterChip(
-                    selected = activeSubTab == tab,
-                    onClick = { activeSubTab = tab },
-                    label = { Text(tab.labelVi, maxLines = 1) },
-                    modifier = Modifier.testTag("trophy_subtab_${tab.name.lowercase()}"),
-                )
+        // 2. Segmented sub-tab bar (matches the AutoPlay hub)
+        Surface(
+            color = SurfaceSlate.copy(alpha = 0.92f),
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, OutlineSubtle.copy(alpha = 0.5f)),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                PackSubTab.entries.forEach { tab ->
+                    val selected = activeSubTab == tab
+                    val tabBg by animateColorAsState(
+                        targetValue = if (selected) CyberAmber.copy(alpha = 0.16f) else Color.Transparent,
+                        animationSpec = tween(200),
+                        label = "trophyTabBg",
+                    )
+                    val tabFg by animateColorAsState(
+                        targetValue = if (selected) CyberAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                        animationSpec = tween(200),
+                        label = "trophyTabFg",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(tabBg)
+                            .then(
+                                if (selected) {
+                                    Modifier.border(1.dp, CyberAmber.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .clickable(role = Role.Tab) { activeSubTab = tab }
+                            .padding(horizontal = 8.dp, vertical = 15.dp)
+                            .testTag("trophy_subtab_${tab.name.lowercase()}"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = tab.labelVi,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = tabFg,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
         }
 
