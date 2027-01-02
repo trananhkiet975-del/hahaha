@@ -172,12 +172,12 @@ object AutonomousDecisionBrain {
         }
 
         val magnitude = when (chosenMode) {
-            MatchSituationType.OPEN_PLAY_SHOT -> listOf(10, 14, 18).random()
-            MatchSituationType.FREE_KICK -> listOf(20, 26, 30).random()
-            MatchSituationType.PENALTY -> listOf(26, 30, 34).random()
-            MatchSituationType.VOLLEY -> listOf(12, 18, 22).random()
-            MatchSituationType.DRIBBLE -> listOf(26, 32, 36).random()
-            MatchSituationType.AUTO_MIXED -> 20
+            MatchSituationType.OPEN_PLAY_SHOT -> listOf(14, 18, 22).random()
+            MatchSituationType.FREE_KICK -> listOf(22, 28, 32).random()
+            MatchSituationType.PENALTY -> listOf(28, 32, 36).random()
+            MatchSituationType.VOLLEY -> listOf(14, 20, 24).random()
+            MatchSituationType.DRIBBLE -> listOf(28, 34, 38).random()
+            MatchSituationType.AUTO_MIXED -> 22
         }
         val aimOffsetRefX = if (chooseRight) magnitude else -magnitude
 
@@ -189,11 +189,11 @@ object AutonomousDecisionBrain {
         }
 
         val modeBasePower = when (chosenMode) {
-            MatchSituationType.OPEN_PLAY_SHOT -> maxOf(config.powerPercent, 84)
-            MatchSituationType.FREE_KICK -> config.powerPercent.coerceIn(72, 88)
-            MatchSituationType.PENALTY -> maxOf(config.powerPercent, 82)
-            MatchSituationType.VOLLEY -> config.powerPercent.coerceIn(70, 86)
-            MatchSituationType.DRIBBLE -> config.powerPercent.coerceIn(54, 68)
+            MatchSituationType.OPEN_PLAY_SHOT -> maxOf(config.powerPercent, 88)
+            MatchSituationType.FREE_KICK -> config.powerPercent.coerceIn(78, 88)
+            MatchSituationType.PENALTY -> maxOf(config.powerPercent, 90)
+            MatchSituationType.VOLLEY -> config.powerPercent.coerceIn(76, 88)
+            MatchSituationType.DRIBBLE -> config.powerPercent.coerceIn(56, 68)
             MatchSituationType.AUTO_MIXED -> config.powerPercent
         }
         val trophySharpness = if (config.trophyHunterEnabled && chosenMode != MatchSituationType.DRIBBLE && profile.energy >= 45) 2 else 0
@@ -201,10 +201,10 @@ object AutonomousDecisionBrain {
         val pullDownRefY = if (chosenMode == MatchSituationType.DRIBBLE) {
             95f * (effectivePower / 66f).coerceIn(0.8f, 1.15f)
         } else {
-            135f * (effectivePower / 85f).coerceIn(0.75f, 1.18f)
+            135f * (effectivePower / 85f).coerceIn(0.75f, 1.28f)
         }
 
-        val baseSpinScale = (abs(config.curvePercent) / 55f).coerceIn(0.45f, 1.8f)
+        val baseSpinScale = (abs(config.curvePercent) / 55f).coerceIn(0.45f, 1.9f)
         val spinPx = 40f * baseSpinScale * chosenMode.spinFactor
         val curveRefPx = if (chooseRight) -spinPx else spinPx
         val cornerVi = if (chooseRight) "góc phải" else "góc trái"
@@ -234,7 +234,7 @@ object AutonomousDecisionBrain {
             aimOffsetRefX = aimOffsetRefX,
             pullDownRefY = pullDownRefY,
             effectivePowerPercent = effectivePower,
-            swipeDurationMs = chosenMode.swipeDurationMs,
+            swipeDurationMs = (chosenMode.swipeDurationMs * 0.86f).toLong().coerceAtLeast(225L),
             curveRefPx = curveRefPx,
             needsSpinSwipe = needsSpin,
             cornerLabelVi = cornerVi,

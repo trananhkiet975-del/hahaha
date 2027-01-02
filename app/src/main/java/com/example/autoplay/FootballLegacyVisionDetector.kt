@@ -51,8 +51,8 @@ object FootballLegacyVisionDetector {
     private const val PURPLE_THRESHOLD = 0.55f
     // green: 80000 / (520*500) = 0.3077 -> use 0.30
     private const val GREEN_THRESHOLD = 0.30f
-    // red / yellow circle: 1500 / (320*270) = 0.01736 -> use 0.017
-    private const val CIRCLE_THRESHOLD = 0.017f
+    // red / yellow circle: 1500 / (320*270) = 0.01736 -> 0.014 để bắt vòng mảnh ở màn hình độ phân giải cao
+    private const val CIRCLE_THRESHOLD = 0.014f
 
     fun detect(bitmap: Bitmap): VisionMetrics {
         val w = bitmap.width
@@ -103,7 +103,7 @@ object FootballLegacyVisionDetector {
         val cy1 = (850f / REF_H * h).toInt().coerceIn(0, h - 1)
         val cx2 = (520f / REF_W * w).toInt().coerceIn(cx1 + 1, w)
         val cy2 = (1120f / REF_H * h).toInt().coerceIn(cy1 + 1, h)
-        val circleStep = max(3, min(w, h) / 180)
+        val circleStep = max(2, min(w, h) / 220)
         val hsvBuf = FloatArray(3)
 
         var y = cy1

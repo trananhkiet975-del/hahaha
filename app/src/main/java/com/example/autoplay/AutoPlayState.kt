@@ -71,9 +71,9 @@ data class AutoPlayLogEntry(
 data class AutoPlayConfig(
     val mode: AutoPlayMode = AutoPlayMode.UNIFIED_AUTO,
     val situation: MatchSituationType = MatchSituationType.AUTO_MIXED,
-    val powerPercent: Int = 85,         // 40..100 (~135px pullback at 720x1280 for 85%)
-    val curvePercent: Int = 55,         // -95..+95 (~40px spin swipe on giant ball center)
-    val intervalMs: Long = 950L,        // 600..5000 (optimized fast scan rhythm)
+    val powerPercent: Int = 92,         // 40..100 (~146px pullback at 720x1280 for 92%)
+    val curvePercent: Int = 62,         // -95..+95 (~45px spin swipe on giant ball center)
+    val intervalMs: Long = 760L,        // 600..5000 (optimized fast scan rhythm)
     val ballOriginX: Float = 0.50f,     // normalized 360/720 control circle X
     val ballOriginY: Float = 0.773f,    // normalized 990/1280 control circle Y
     val targetX: Float = 0.535f,        // normalized offset aim
@@ -81,7 +81,7 @@ data class AutoPlayConfig(
     val calibrationPreset: String = CalibrationPreset.RATIO_20_9.name,
     val alternateCorners: Boolean = true,
     val autoRestOnLowEnergyHint: Boolean = true,
-    val jitterPxRef: Int = 10,          // random +/- jitter in 720x1280 reference pixels
+    val jitterPxRef: Int = 8,           // random +/- jitter in 720x1280 reference pixels
     val enableSpinSwipe: Boolean = true, // 2-stage ball spin swipe after shoot pullback
     val autoOffPitchLife: Boolean = true, // fast rule-based off-pitch selection (no AI thinking delay)
     val autoFastForwardSim: Boolean = true, // tap sim speed button on purple SIMULATION screen
@@ -220,9 +220,9 @@ object AutoPlayController {
         val config = AutoPlayConfig(
             mode = AutoPlayMode.entries.firstOrNull { it.name == modeName } ?: AutoPlayMode.UNIFIED_AUTO,
             situation = MatchSituationType.AUTO_MIXED,
-            powerPercent = prefs.getInt(KEY_POWER, 85).coerceIn(40, 100),
-            curvePercent = prefs.getInt(KEY_CURVE, 55).coerceIn(-95, 95),
-            intervalMs = prefs.getLong(KEY_INTERVAL, 950L).coerceIn(600L, 5000L),
+            powerPercent = prefs.getInt(KEY_POWER, 92).coerceIn(40, 100),
+            curvePercent = prefs.getInt(KEY_CURVE, 62).coerceIn(-95, 95),
+            intervalMs = prefs.getLong(KEY_INTERVAL, 760L).coerceIn(600L, 5000L),
             ballOriginX = prefs.getFloat(KEY_BALL_X, 0.50f).finiteOr(0.50f).coerceIn(0.10f, 0.90f),
             ballOriginY = prefs.getFloat(KEY_BALL_Y, 0.773f).finiteOr(0.773f).coerceIn(0.20f, 0.92f),
             targetX = prefs.getFloat(KEY_TARGET_X, 0.535f).finiteOr(0.535f).coerceIn(0.12f, 0.88f),
@@ -231,7 +231,7 @@ object AutoPlayController {
                 ?: CalibrationPreset.RATIO_20_9.name,
             alternateCorners = prefs.getBoolean(KEY_ALT_CORNERS, true),
             autoRestOnLowEnergyHint = prefs.getBoolean(KEY_AUTO_REST, true),
-            jitterPxRef = prefs.getInt(KEY_JITTER, 10).coerceIn(0, 24),
+            jitterPxRef = prefs.getInt(KEY_JITTER, 8).coerceIn(0, 24),
             enableSpinSwipe = prefs.getBoolean(KEY_SPIN, true),
             autoOffPitchLife = prefs.getBoolean(KEY_AUTO_LIFE, true),
             autoFastForwardSim = prefs.getBoolean(KEY_FAST_SIM, true),

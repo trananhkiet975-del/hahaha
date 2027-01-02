@@ -130,7 +130,7 @@ fun FieldVisionRadarCard(
     LaunchedEffect(hasLive, autoCycleEnabled) {
         if (!hasLive && autoCycleEnabled) {
             while (true) {
-                delay(3200L)
+                delay(1800L)
                 scenarioIndex = (scenarioIndex + 1) % ALL_SCENARIOS.size
             }
         }
@@ -182,7 +182,7 @@ fun FieldVisionRadarCard(
         scope.launch {
             flightProgress.snapTo(0.01f)
             burstProgress.snapTo(0f)
-            val animMs = (active3DResult.flightTimeSec * 820f).toInt().coerceIn(450, 1200)
+            val animMs = (active3DResult.flightTimeSec * 620f).toInt().coerceIn(360, 900)
             flightProgress.animateTo(1f, animationSpec = tween(animMs, easing = FastOutSlowInEasing))
             if (active3DResult.outcome == ShotOutcomeType.TOP_BINS_GOLAZO || active3DResult.outcome == ShotOutcomeType.GOAL) {
                 burstProgress.animateTo(1f, animationSpec = tween(720, easing = LinearEasing))
@@ -201,7 +201,7 @@ fun FieldVisionRadarCard(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 2200, easing = LinearEasing),
+                animation = tween(durationMillis = 1500, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart,
             ),
             label = "pulse_progress",

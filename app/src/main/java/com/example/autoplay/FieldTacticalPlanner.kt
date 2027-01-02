@@ -233,7 +233,7 @@ object FieldTacticalPlanner {
                 curveRefPx = 0f,
                 powerPercent = passPower,
                 spinPercent = if (passRight) 18 else -18,
-                swipeDurationMs = 310L,
+                swipeDurationMs = 245L,
                 needsSpinSwipe = false,
                 spectacleScore = 82,
                 xGPercent = solvedResult.xgPercent.coerceAtMost(88),
@@ -295,7 +295,7 @@ object FieldTacticalPlanner {
                 curveRefPx = 0f,
                 powerPercent = dribblePower,
                 spinPercent = if (evadeRight) 35 else -35,
-                swipeDurationMs = 340L,
+                swipeDurationMs = 275L,
                 needsSpinSwipe = false,
                 spectacleScore = 86,
                 xGPercent = solvedResult.xgPercent,
@@ -322,18 +322,19 @@ object FieldTacticalPlanner {
         }
 
         // Blend solved 3D power smoothly with distance & fatigue
-        val effectivePower = (solvedParams.powerPercent + fatigueTrim).coerceIn(58, 99)
-        val pullDownRefY = 135f * (effectivePower / 85f).coerceIn(0.74f, 1.24f)
+        val effectivePower = (solvedParams.powerPercent + fatigueTrim).coerceIn(60, 100)
+        val pullDownRefY = 135f * (effectivePower / 85f).coerceIn(0.74f, 1.28f)
 
         val spinFrom3D = (-solvedParams.impactX * 95f).roundToInt()
         val spinPercent = if (abs(spinFrom3D) >= 12) {
             spinFrom3D.coerceIn(-95, 95)
         } else {
-            val continuousMag = (28 + distNorm * 52f).roundToInt()
+            val continuousMag = (30 + distNorm * 56f).roundToInt()
             (if (preferRight) -continuousMag else continuousMag).coerceIn(-95, 95)
         }
-        val curveRefPx = (40f * (abs(spinPercent) / 55f).coerceIn(0.45f, 1.85f)) * (if (spinPercent >= 0) 1f else -1f)
-        val durationMs = (260L + (distNorm * 145f).toLong()).coerceIn(255L, 415L)
+        val curveRefPx = (40f * (abs(spinPercent) / 55f).coerceIn(0.45f, 1.95f)) * (if (spinPercent >= 0) 1f else -1f)
+        // Vuốt ra chân nhanh hơn (210–345ms) để bóng bay căng, thủ môn không kịp phản ứng
+        val durationMs = (215L + (distNorm * 130f).toLong()).coerceIn(205L, 350L)
 
         val normalizedCornerDelta = ((shotTargetX - ball.x) * 62f).toInt()
         val aimOffsetRefX = normalizedCornerDelta.coerceIn(-36, 36).let {
@@ -376,7 +377,7 @@ object FieldTacticalPlanner {
             powerPercent = effectivePower,
             spinPercent = spinPercent,
             swipeDurationMs = durationMs,
-            needsSpinSwipe = config.enableSpinSwipe && abs(spinPercent) >= 24,
+            needsSpinSwipe = config.enableSpinSwipe && abs(spinPercent) >= 20,
             spectacleScore = solvedResult.spectacleScore.coerceIn(10, 99),
             xGPercent = solvedResult.xgPercent,
             certaintyPercent = certaintyPct,

@@ -7,6 +7,7 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 enum class ShotStyle3D(
@@ -18,11 +19,11 @@ enum class ShotStyle3D(
     val defaultImpactY: Float, // -1 (bottom/chip) .. +1 (top/dip)
     val knuckleWobble: Boolean = false,
 ) {
-    FINESSE("Cứa lòng góc A", "Xoáy cong", 82, 17f, 0.72f, -0.32f),
-    TRIVELA("Má ngoài Trivela", "Cong ngược", 84, 15f, -0.84f, -0.22f),
-    KNUCKLE("Mu lạc hướng", "Bóng lắc", 94, 12f, 0.0f, 0.08f, knuckleWobble = true),
-    POWER_TOP_BINS("Đạn pháo góc cao", "Sấm sét", 96, 13f, 0.18f, -0.15f),
-    PANENKA_CHIP("Lốp bóng Panenka", "Tinh tế", 52, 31f, 0.0f, -0.82f),
+    FINESSE("Cứa lòng góc A", "Xoáy cong", 86, 17f, 0.72f, -0.32f),
+    TRIVELA("Má ngoài Trivela", "Cong ngược", 90, 15f, -0.84f, -0.22f),
+    KNUCKLE("Mu lạc hướng", "Bóng lắc", 97, 12f, 0.0f, 0.08f, knuckleWobble = true),
+    POWER_TOP_BINS("Đạn pháo góc cao", "Sấm sét", 99, 13f, 0.18f, -0.15f),
+    PANENKA_CHIP("Lốp bóng Panenka", "Tinh tế", 54, 31f, 0.0f, -0.82f),
 }
 
 data class Vec3(val x: Float, val y: Float, val z: Float)
@@ -83,12 +84,47 @@ object ShotPhysics3D {
     private const val MAGNUS_LAT = 0.24f
     private const val MAGNUS_VERT = 0.14f
 
+    private data class DeadliestKey(
+        val distQuarter: Int,
+        val keeperStep: Int,
+        val wallStep: Int,
+        val hasWall: Boolean,
+    )
+
+    /** LRU cache: cùng vùng cự ly/góc thủ môn thì tái dùng ngay kết quả (suy nghĩ tức thì). */
+    private val deadliestCache = object : LinkedHashMap<DeadliestKey, Pair<ShotParams3D, ShotSimulationResult>>(48, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<DeadliestKey, Pair<ShotParams3D, ShotSimulationResult>>?,
+        ): Boolean = size > 64
+    }
+
+    private data class CertaintyKey(
+        val distanceM: Float,
+        val lateralAngleDeg: Float,
+        val elevationDeg: Float,
+        val powerPercent: Int,
+        val impactX: Float,
+        val impactY: Float,
+        val keeperX: Float,
+        val wallCenterX: Float,
+        val hasWall: Boolean,
+        val style: ShotStyle3D,
+        val laneBlocked: Boolean,
+    )
+
+    /** LRU cache: 9 mẫu kiểm chứng 100% của cùng một cú sút chỉ tính một lần (suy nghĩ tức thì). */
+    private val certaintyCache = object : LinkedHashMap<CertaintyKey, ShotCertaintyReport>(48, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<CertaintyKey, ShotCertaintyReport>?,
+        ): Boolean = size > 64
+    }
+
     fun simulate(params: ShotParams3D): ShotSimulationResult {
         val dt = 0.02f
         val maxSteps = 180
 
-        // Convert power% to real launch speed (m/s): 40% -> ~15 m/s, 100% -> ~34 m/s (~122 km/h)
-        val launchSpeed = 12.5f + (params.powerPercent / 100f) * 22.0f
+        // Convert power% to real launch speed (m/s): 40% -> ~23 m/s, 100% -> ~37 m/s (~133 km/h)
+        val launchSpeed = 13.5f + (params.powerPercent / 100f) * 23.5f
         val speedKmh = (launchSpeed * 3.6f).toInt()
 
         val latRad = params.lateralAngleDeg * PI.toFloat() / 180f
@@ -188,7 +224,7 @@ object ShotPhysics3D {
                 gp.y in (GOAL_HEIGHT - 0.12f)..(GOAL_HEIGHT + 0.16f) -> ShotOutcomeType.CROSSBAR_POST
             else -> {
                 val keeperDist = hypot(gp.x - keeperTargetX, gp.y - min(gp.y, 1.55f))
-                val reachable = keeperDist < 0.72f && gp.y < 1.98f && speedKmh < 112
+                val reachable = keeperDist < 0.68f && gp.y < 1.95f && speedKmh < 118
                 if (reachable && !(params.style == ShotStyle3D.PANENKA_CHIP && abs(gp.x - params.keeperX) > 0.65f)) {
                     ShotOutcomeType.SAVED
                 } else {
@@ -221,56 +257,14 @@ object ShotPhysics3D {
      * the highest-scoring + most spectacular 3D shot around the current wall & keeper!
      */
     fun solveOptimalShot(base: ShotParams3D): ShotParams3D {
-        val preferRight = base.keeperX <= 0f
-        val targetAngles = if (preferRight) listOf(6f, 10f, 14f, 18f, 22f) else listOf(-6f, -10f, -14f, -18f, -22f)
-        val elevations = when (base.style) {
-            ShotStyle3D.PANENKA_CHIP -> listOf(28f, 31f, 34f)
-            ShotStyle3D.POWER_TOP_BINS -> listOf(10f, 12f, 14f, 16f)
-            ShotStyle3D.KNUCKLE -> listOf(10f, 12f, 14f)
-            else -> listOf(13f, 15f, 17f, 19f, 21f)
-        }
-        val powers = when (base.style) {
-            ShotStyle3D.PANENKA_CHIP -> listOf(46, 50, 54, 58)
-            ShotStyle3D.POWER_TOP_BINS -> listOf(92, 96, 100)
-            ShotStyle3D.KNUCKLE -> listOf(90, 94, 98)
-            else -> listOf(76, 82, 88)
-        }
-
-        // Optimal impact X curves the ball BACK into the open corner around the wall
-        val impactXCandidates = when (base.style) {
-            ShotStyle3D.KNUCKLE -> listOf(0f)
-            ShotStyle3D.PANENKA_CHIP -> listOf(0f)
-            ShotStyle3D.TRIVELA -> listOf(if (preferRight) -0.82f else 0.82f, if (preferRight) -0.60f else 0.60f)
-            ShotStyle3D.POWER_TOP_BINS -> listOf(if (preferRight) -0.22f else 0.22f, 0f)
-            ShotStyle3D.FINESSE -> listOf(if (preferRight) -0.78f else 0.78f, if (preferRight) 0.74f else -0.74f)
-        }
-
+        // Dùng chung lưới mẫu mở rộng (cả 2 phía, nhiều độ nâng/lực) để luôn tìm được cú sút vào lưới
         var bestParams = base
         var bestScore = -1f
-
-        for (ang in targetAngles) {
-            for (el in elevations) {
-                for (pw in powers) {
-                    for (ix in impactXCandidates) {
-                        val candidate = base.copy(
-                            lateralAngleDeg = ang,
-                            elevationDeg = el,
-                            powerPercent = pw,
-                            impactX = ix,
-                            impactY = base.style.defaultImpactY,
-                        )
-                        val res = simulate(candidate)
-                        val score = when (res.outcome) {
-                            ShotOutcomeType.TOP_BINS_GOLAZO -> res.xgPercent * 1.4f + res.spectacleScore * 0.9f + 100f
-                            ShotOutcomeType.GOAL -> res.xgPercent * 1.1f + res.spectacleScore * 0.5f + 50f
-                            else -> res.xgPercent * 0.2f
-                        }
-                        if (score > bestScore) {
-                            bestScore = score
-                            bestParams = candidate
-                        }
-                    }
-                }
+        for (candidate in buildSeedGrid(base)) {
+            val score = scoreDeadliness(simulate(candidate))
+            if (score > bestScore) {
+                bestScore = score
+                bestParams = candidate
             }
         }
         return bestParams
@@ -313,6 +307,14 @@ object ShotPhysics3D {
         val clampedDist = distanceM.coerceIn(7f, 36f)
         val clampedKeeper = keeperX.coerceIn(-2.8f, 2.8f)
         val clampedWall = wallCenterX.coerceIn(-2.4f, 2.4f)
+        val cacheKey = DeadliestKey(
+            distQuarter = (clampedDist * 4f).roundToInt(),
+            keeperStep = ((clampedKeeper + 3f) * 20f).roundToInt(),
+            wallStep = ((clampedWall + 2.5f) * 20f).roundToInt(),
+            hasWall = hasWall,
+        )
+        synchronized(deadliestCache) { deadliestCache[cacheKey] }?.let { return it }
+
         val seedBase = ShotParams3D(
             distanceM = clampedDist,
             keeperX = clampedKeeper,
@@ -320,48 +322,109 @@ object ShotPhysics3D {
             hasWall = hasWall,
         )
         val candidates = recommendedStylesForDistance(clampedDist, hasWall)
-        val preferredStyle = candidates.first()
 
-        var bestParams = solveOptimalShot(seedBase.copy(style = preferredStyle))
-        var bestResult = simulate(bestParams)
-        var bestScore = scoreDeadliness(bestResult) + if (bestParams.style == preferredStyle) 22f else 0f
-
+        // Bước 1: quét lưới mẫu gọn cho từng kiểu sút (nhanh hơn ~5 lần so với quét thô toàn bộ)
+        var bestParams: ShotParams3D? = null
+        var bestRawScore = -1f
+        var bestTotalScore = -1f
+        var bestResult: ShotSimulationResult? = null
         for ((idx, style) in candidates.withIndex()) {
             // Subtle bonus favoring the signature style for this exact distance when quality is tied
             val signatureBonus = (candidates.size - idx) * 9f
-            val rough = solveOptimalShot(
-                seedBase.copy(
-                    style = style,
-                    powerPercent = style.defaultPower,
-                    elevationDeg = style.defaultElevationDeg,
-                    impactX = style.defaultImpactX,
-                    impactY = style.defaultImpactY,
-                ),
+            val styleBase = seedBase.copy(
+                style = style,
+                powerPercent = style.defaultPower,
+                elevationDeg = style.defaultElevationDeg,
+                impactX = style.defaultImpactX,
+                impactY = style.defaultImpactY,
             )
-            // Fine-grain local sweep around rough optimum for razor-sharp corner placement
-            val angOffsets = listOf(-2.0f, -1.0f, 0f, 1.0f, 2.0f)
-            val elOffsets = listOf(-1.5f, 0f, 1.5f)
-            val pwOffsets = listOf(-3, 0, 3)
-            for (da in angOffsets) {
-                for (de in elOffsets) {
-                    for (dp in pwOffsets) {
-                        val refined = rough.copy(
-                            lateralAngleDeg = (rough.lateralAngleDeg + da).coerceIn(-24f, 24f),
-                            elevationDeg = (rough.elevationDeg + de).coerceIn(5f, 38f),
-                            powerPercent = (rough.powerPercent + dp).coerceIn(45, 100),
-                        )
-                        val res = simulate(refined)
-                        val sc = scoreDeadliness(res) + signatureBonus
-                        if (sc > bestScore) {
-                            bestScore = sc
-                            bestParams = refined
-                            bestResult = res
-                        }
+            for (candidate in buildSeedGrid(styleBase)) {
+                val res = simulate(candidate)
+                val raw = scoreDeadliness(res)
+                val total = raw + signatureBonus
+                if (total > bestTotalScore) {
+                    bestTotalScore = total
+                    bestRawScore = raw
+                    bestParams = candidate
+                    bestResult = res
+                }
+            }
+        }
+        var winner = bestParams ?: seedBase
+        var winnerResult = bestResult ?: simulate(winner)
+        var winnerRaw = bestRawScore
+
+        // Bước 2: tinh chỉnh cục bộ quanh phương án thắng duy nhất để khóa góc hiểm chính xác
+        val angOffsets = floatArrayOf(-1.6f, -0.8f, 0f, 0.8f, 1.6f)
+        val elOffsets = floatArrayOf(-1.2f, 0f, 1.2f)
+        val pwOffsets = intArrayOf(-2, 0, 2)
+        for (da in angOffsets) {
+            for (de in elOffsets) {
+                for (dp in pwOffsets) {
+                    val refined = winner.copy(
+                        lateralAngleDeg = (winner.lateralAngleDeg + da).coerceIn(-24f, 24f),
+                        elevationDeg = (winner.elevationDeg + de).coerceIn(5f, 38f),
+                        powerPercent = (winner.powerPercent + dp).coerceIn(45, 100),
+                    )
+                    val res = simulate(refined)
+                    val sc = scoreDeadliness(res)
+                    if (sc > winnerRaw) {
+                        winnerRaw = sc
+                        winner = refined
+                        winnerResult = res
                     }
                 }
             }
         }
-        return bestParams to bestResult
+        val pair = winner to winnerResult
+        synchronized(deadliestCache) { deadliestCache[cacheKey] = pair }
+        return pair
+    }
+
+    /** Lưới mẫu mở rộng: quét cả 2 phía khung thành, nhiều độ nâng & lực để không bỏ lỡ góc chữ A. */
+    private fun buildSeedGrid(base: ShotParams3D): List<ShotParams3D> {
+        val preferRight = base.keeperX <= 0f
+        // Quét cả hai phía để xoáy bóng vòng qua hàng rào hoặc thủ môn
+        val angles = floatArrayOf(-22f, -17f, -12f, -7f, 7f, 12f, 17f, 22f)
+        val elevations = when (base.style) {
+            ShotStyle3D.PANENKA_CHIP -> floatArrayOf(27f, 31f, 35f)
+            ShotStyle3D.POWER_TOP_BINS -> floatArrayOf(6f, 9f, 12f)
+            ShotStyle3D.KNUCKLE -> floatArrayOf(7f, 10f, 13f)
+            ShotStyle3D.TRIVELA -> floatArrayOf(9f, 12f, 15f)
+            ShotStyle3D.FINESSE -> floatArrayOf(10f, 13f, 16f)
+        }
+        val powers = when (base.style) {
+            ShotStyle3D.PANENKA_CHIP -> intArrayOf(54, 60)
+            ShotStyle3D.POWER_TOP_BINS -> intArrayOf(92, 97, 100)
+            ShotStyle3D.KNUCKLE -> intArrayOf(92, 97, 100)
+            ShotStyle3D.TRIVELA -> intArrayOf(88, 94, 98)
+            ShotStyle3D.FINESSE -> intArrayOf(85, 91, 96)
+        }
+        val impacts = when (base.style) {
+            ShotStyle3D.KNUCKLE, ShotStyle3D.PANENKA_CHIP -> floatArrayOf(0f)
+            ShotStyle3D.TRIVELA -> floatArrayOf(if (preferRight) -0.82f else 0.82f, if (preferRight) 0.82f else -0.82f)
+            ShotStyle3D.POWER_TOP_BINS -> floatArrayOf(-0.22f, 0f, 0.22f)
+            ShotStyle3D.FINESSE -> floatArrayOf(if (preferRight) -0.78f else 0.78f, 0f, if (preferRight) 0.78f else -0.78f)
+        }
+        val out = ArrayList<ShotParams3D>(angles.size * elevations.size * powers.size * impacts.size)
+        for (ang in angles) {
+            for (el in elevations) {
+                for (pw in powers) {
+                    for (ix in impacts) {
+                        out.add(
+                            base.copy(
+                                lateralAngleDeg = ang,
+                                elevationDeg = el,
+                                powerPercent = pw,
+                                impactX = ix,
+                                impactY = base.style.defaultImpactY,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        return out
     }
 
     /**
@@ -372,6 +435,21 @@ object ShotPhysics3D {
         params: ShotParams3D,
         laneBlocked: Boolean = false,
     ): ShotCertaintyReport {
+        val cacheKey = CertaintyKey(
+            distanceM = params.distanceM,
+            lateralAngleDeg = params.lateralAngleDeg,
+            elevationDeg = params.elevationDeg,
+            powerPercent = params.powerPercent,
+            impactX = params.impactX,
+            impactY = params.impactY,
+            keeperX = params.keeperX,
+            wallCenterX = params.wallCenterX,
+            hasWall = params.hasWall,
+            style = params.style,
+            laneBlocked = laneBlocked,
+        )
+        synchronized(certaintyCache) { certaintyCache[cacheKey] }?.let { return it }
+
         val perturbations = listOf(
             Triple(0f, 0f, 0),
             Triple(-0.85f, 0f, 0),
@@ -419,21 +497,36 @@ object ShotPhysics3D {
             guaranteed -> "Đủ 100% ($passed/$total góc thử đều vào sạch lưới)"
             else -> "Chưa đạt 100% ($passed/$total • $failureReason)"
         }
-        return ShotCertaintyReport(
+        val report = ShotCertaintyReport(
             certaintyPercent = effectivePct,
             isGuaranteedGoal = guaranteed,
             passedChecks = passed,
             totalChecks = total,
             summaryVi = summary,
         )
+        synchronized(certaintyCache) { certaintyCache[cacheKey] = report }
+        return report
     }
 
     private fun scoreDeadliness(res: ShotSimulationResult): Float {
         val gp = res.goalCrossPoint
         val cornerBonus = if (gp != null) (abs(gp.x) * 8f + gp.y * 10f) else 0f
+        // Ưu tiên cú sút còn biên an toàn so với cột/xà và bóng đi xa tầm với thủ môn
+        val frameMargin = if (gp != null) {
+            val sideMargin = (GOAL_HALF_WIDTH - 0.14f - abs(gp.x)).coerceAtLeast(0f)
+            val barMargin = (GOAL_HEIGHT - 0.14f - gp.y).coerceAtLeast(0f)
+            (min(sideMargin, 1.1f) + min(barMargin, 0.85f)) * 12f
+        } else {
+            0f
+        }
+        val keeperGap = if (gp != null) {
+            (hypot(gp.x - res.keeperTargetX, gp.y - min(gp.y, 1.55f)) * 10f).coerceAtMost(18f)
+        } else {
+            0f
+        }
         return when (res.outcome) {
-            ShotOutcomeType.TOP_BINS_GOLAZO -> 260f + res.xgPercent * 1.6f + res.spectacleScore * 0.9f + cornerBonus
-            ShotOutcomeType.GOAL -> 120f + res.xgPercent * 1.3f + res.spectacleScore * 0.55f + cornerBonus * 0.5f
+            ShotOutcomeType.TOP_BINS_GOLAZO -> 260f + res.xgPercent * 1.6f + res.spectacleScore * 0.9f + cornerBonus + res.speedKmh * 0.1f + frameMargin + keeperGap
+            ShotOutcomeType.GOAL -> 120f + res.xgPercent * 1.3f + res.spectacleScore * 0.55f + cornerBonus * 0.5f + res.speedKmh * 0.06f + frameMargin * 0.8f + keeperGap
             ShotOutcomeType.CROSSBAR_POST -> 40f + res.xgPercent * 0.3f
             ShotOutcomeType.SAVED -> 20f
             ShotOutcomeType.WALL_BLOCKED -> 5f

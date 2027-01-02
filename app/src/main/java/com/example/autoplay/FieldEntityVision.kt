@@ -78,8 +78,8 @@ data class FieldEntities(
  */
 object FieldEntityVisionDetector {
 
-    private const val GRID_COLS = 44
-    private const val GRID_ROWS = 64
+    private const val GRID_COLS = 48
+    private const val GRID_ROWS = 70
 
     fun detectEntities(bitmap: Bitmap): FieldEntities {
         val w = bitmap.width
@@ -360,22 +360,34 @@ object FieldEntityVisionDetector {
                     if (cr > maxR) maxR = cr
                     vividSum += if (satGrid[cur] >= 100f && lum[cur] >= 100f) 1.3f else 0.7f
 
-                    val neighbors = intArrayOf(cur - 1, cur + 1, cur - GRID_COLS, cur + GRID_COLS)
-                    for (nb in neighbors) {
-                        if (nb < 0 || nb >= visited.size) continue
-                        val nr = nb / GRID_COLS
-                        val nc = nb % GRID_COLS
-                        if (nr in rMin..rMax && nc in cMin..cMax && abs(nr - cr) + abs(nc - cc) == 1) {
-                            if (!visited[nb] && isJerseyCandidate[nb]) {
-                                visited[nb] = true
-                                queue.add(nb)
-                            }
+                    val up = cur - GRID_COLS
+                    val down = cur + GRID_COLS
+                    if (cr > rMin && !visited[up] && isJerseyCandidate[up]) {
+                        visited[up] = true
+                        queue.add(up)
+                    }
+                    if (cr < rMax && !visited[down] && isJerseyCandidate[down]) {
+                        visited[down] = true
+                        queue.add(down)
+                    }
+                    if (cc > cMin) {
+                        val left = cur - 1
+                        if (!visited[left] && isJerseyCandidate[left]) {
+                            visited[left] = true
+                            queue.add(left)
+                        }
+                    }
+                    if (cc < cMax) {
+                        val right = cur + 1
+                        if (!visited[right] && isJerseyCandidate[right]) {
+                            visited[right] = true
+                            queue.add(right)
                         }
                     }
                 }
 
-                // Goalkeeper is compact (2..18 grid cells), roughly vertical silhouette inside goal mouth
-                if (count in 2..18) {
+                // Goalkeeper is compact (2..22 grid cells), roughly vertical silhouette inside goal mouth
+                if (count in 2..22) {
                     val cx = sumX / count
                     val cy = sumY / count
                     val boxW = (maxC - minC + 1).toFloat() / GRID_COLS
@@ -451,16 +463,28 @@ object FieldEntityVisionDetector {
                     if (cr < minR) minR = cr
                     if (cr > maxR) maxR = cr
 
-                    val nbs = intArrayOf(cur - 1, cur + 1, cur - GRID_COLS, cur + GRID_COLS)
-                    for (nb in nbs) {
-                        if (nb < 0 || nb >= visited.size) continue
-                        val nr = nb / GRID_COLS
-                        val nc = nb % GRID_COLS
-                        if (nr in rMin..rMax && nc in cMin..cMax && abs(nr - cr) + abs(nc - cc) == 1) {
-                            if (!visited[nb] && isWhite[nb]) {
-                                visited[nb] = true
-                                queue.add(nb)
-                            }
+                    val up = cur - GRID_COLS
+                    val down = cur + GRID_COLS
+                    if (cr > rMin && !visited[up] && isWhite[up]) {
+                        visited[up] = true
+                        queue.add(up)
+                    }
+                    if (cr < rMax && !visited[down] && isWhite[down]) {
+                        visited[down] = true
+                        queue.add(down)
+                    }
+                    if (cc > cMin) {
+                        val left = cur - 1
+                        if (!visited[left] && isWhite[left]) {
+                            visited[left] = true
+                            queue.add(left)
+                        }
+                    }
+                    if (cc < cMax) {
+                        val right = cur + 1
+                        if (!visited[right] && isWhite[right]) {
+                            visited[right] = true
+                            queue.add(right)
                         }
                     }
                 }
@@ -517,7 +541,7 @@ object FieldEntityVisionDetector {
         val yEnd = (h * 0.78f).toInt()
         val xStart = (w * 0.14f).toInt()
         val xEnd = (w * 0.86f).toInt()
-        val step = max(6, min(w, h) / 68)
+        val step = max(5, min(w, h) / 84)
 
         var bestX = 0.5f
         var bestY = 0.66f
@@ -611,16 +635,28 @@ object FieldEntityVisionDetector {
                     if (cr < minR) minR = cr
                     if (cr > maxR) maxR = cr
 
-                    val nbs = intArrayOf(cur - 1, cur + 1, cur - GRID_COLS, cur + GRID_COLS)
-                    for (nb in nbs) {
-                        if (nb < 0 || nb >= visited.size) continue
-                        val nr = nb / GRID_COLS
-                        val nc = nb % GRID_COLS
-                        if (nr in rMin..rMax && nc in cMin..cMax && abs(nr - cr) + abs(nc - cc) == 1) {
-                            if (!visited[nb] && isJerseyCandidate[nb] && !isWhite[nb]) {
-                                visited[nb] = true
-                                queue.add(nb)
-                            }
+                    val up = cur - GRID_COLS
+                    val down = cur + GRID_COLS
+                    if (cr > rMin && !visited[up] && isJerseyCandidate[up] && !isWhite[up]) {
+                        visited[up] = true
+                        queue.add(up)
+                    }
+                    if (cr < rMax && !visited[down] && isJerseyCandidate[down] && !isWhite[down]) {
+                        visited[down] = true
+                        queue.add(down)
+                    }
+                    if (cc > cMin) {
+                        val left = cur - 1
+                        if (!visited[left] && isJerseyCandidate[left] && !isWhite[left]) {
+                            visited[left] = true
+                            queue.add(left)
+                        }
+                    }
+                    if (cc < cMax) {
+                        val right = cur + 1
+                        if (!visited[right] && isJerseyCandidate[right] && !isWhite[right]) {
+                            visited[right] = true
+                            queue.add(right)
                         }
                     }
                 }
@@ -652,8 +688,8 @@ object FieldEntityVisionDetector {
             }
         }
 
-        // Keep up to 6 closest/most threatening defenders
-        return found.sortedBy { it.distanceToBall }.take(6)
+        // Keep up to 8 closest/most threatening defenders
+        return found.sortedBy { it.distanceToBall }.take(8)
     }
 
     /**
