@@ -16,123 +16,63 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Kiem tra code da cap nhat
+      - name: Kiem tra GitHub Secrets bat buoc
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ ! -f app/src/main/java/com/example/autoplay/BotSafetyGate.kt ]; then
-            echo "::warning::Chua tai noi dung playforge-capnhat.zip len repo, APK nay van la code cu"
+          missing=""
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD GOOGLE_SERVICES_JSON; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Thieu GitHub Secrets:$missing. Vao Settings > Secrets and variables > Actions de them truoc khi build."
+            exit 1
+          fi
+          echo "Da co day du GitHub Secrets."
+
+      - name: Tao google-services.json tu secret
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          umask 077
+          printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          if ! grep -q 'com\.aistudio\.playforge\.vqxkrm' app/google-services.json; then
+            echo "::error::GOOGLE_SERVICES_JSON khong dung package com.aistudio.playforge.vqxkrm."
+            exit 1
           fi
 
-      - name: Tao google-services.json
+      - name: Giai ma keystore ky APK tu secret
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          cat > app/google-services.json <<'EOF'
+          umask 077
+          if ! printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload-keystore.jks"; then
+            echo "::error::Khong giai ma duoc ANDROID_KEYSTORE_BASE64. Kiem tra secret la base64 cua file .jks."
+            exit 1
+          fi
+          if [ ! -s "$RUNNER_TEMP/upload-keystore.jks" ]; then
+            echo "::error::File keystore giai ma rong. Kiem tra lai ANDROID_KEYSTORE_BASE64."
+            exit 1
+          fi
           {
-            "project_info": {
-              "project_number": "640048600377",
-              "project_id": "gen-lang-client-0694835485",
-              "storage_bucket": "gen-lang-client-0694835485.firebasestorage.app"
-            },
-            "client": [
-              {
-                "client_info": {
-                  "mobilesdk_app_id": "1:640048600377:android:086f05eac2d0954d7144e8",
-                  "android_client_info": {
-                    "package_name": "com.aistudio.playforge.vqxkrm"
-                  }
-                },
-                "oauth_client": [
-                  {
-                    "client_id": "640048600377-ibmvmqo4psh8abm1m223v5m5p5s6d59d.apps.googleusercontent.com",
-                    "client_type": 1,
-                    "android_info": {
-                      "package_name": "com.aistudio.playforge.vqxkrm",
-                      "certificate_hash": "d5ad64b2e724ba51b752611b769548585f0c98af"
-                    }
-                  },
-                  {
-                    "client_id": "640048600377-2ct717br9nf3n4sjf308rr8ur2lfbcff.apps.googleusercontent.com",
-                    "client_type": 3
-                  }
-                ],
-                "api_key": [
-                  {
-                    "current_key": "AIzaSyDngVHQ5wX1Ju4VT6EIFvH-jaAiz-bCZLg"
-                  }
-                ],
-                "services": {
-                  "appinvite_service": {
-                    "other_platform_oauth_client": [
-                      {
-                        "client_id": "640048600377-2ct717br9nf3n4sjf308rr8ur2lfbcff.apps.googleusercontent.com",
-                        "client_type": 3
-                      }
-                    ]
-                  }
-                }
-              }
-            ],
-            "configuration_version": "1"
-          }
-          EOF
-
-      - name: Dung chu ky debug co dinh
-        run: |
-          mkdir -p "$HOME/.android"
-          echo "ANDROID_USER_HOME=$HOME/.android" >> "$GITHUB_ENV"
-          base64 -d > "$HOME/.android/debug.keystore" <<'EOF'
-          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
-          EOF
+            echo "KEYSTORE_PATH=$RUNNER_TEMP/upload-keystore.jks"
+            echo "STORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
+            echo "KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
+            echo "KEY_ALIAS=$ANDROID_KEY_ALIAS"
+          } >> "$GITHUB_ENV"
 
       - name: Build APK
         shell: bash
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDebug --stacktrace 2>&1 | tee build.log
+          ./gradlew :app:assembleRelease --stacktrace 2>&1 | tee build.log
 
       - name: Tom tat loi
         if: failure()
@@ -147,5 +87,5 @@ jobs:
 
       - uses: actions/upload-artifact@v6
         with:
-          name: PlayForge-debug
-          path: app/build/outputs/apk/debug/*.apk
+          name: PlayForge-release
+          path: app/build/outputs/apk/release/*.apk
