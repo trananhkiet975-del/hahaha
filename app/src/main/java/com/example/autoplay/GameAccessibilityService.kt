@@ -43,6 +43,8 @@ class GameAccessibilityService : AccessibilityService() {
     private var shotStepIndex = 0
     private var lastCornerWasRight: Boolean? = null
     private var lastSimSpeedTapMs = 0L
+    // Mốc thời gian lần "chạm bóng để dứt điểm" gần nhất; nếu khung sau vẫn còn vòng SÚT thì quay lại vuốt cổ điển
+    private var lastTapShotAtMs = 0L
     private val safetyGate = BotSafetyGate()
     private val selfHealing = SelfHealingRecovery()
     private var pendingLearnKey: String? = null
@@ -223,6 +225,9 @@ class GameAccessibilityService : AccessibilityService() {
             confirmPendingLearn()
         }
 
+        if (metrics.state != LegacyGameState.ACTION_SHOOT) {
+            lastTapShotAtMs = 0L
+        }
         val (w, h) = getScreenSizePx()
         val jitterRef = cfg.jitterPxRef
 
@@ -535,6 +540,42 @@ class GameAccessibilityService : AccessibilityService() {
             val endX = (startX + refX(combo.aimOffsetRefX.toFloat(), w)).coerceIn(16f, w - 16f)
             val endY = (startY + refY(combo.pullDownRefY, h)).coerceIn(16f, h - 16f)
 
+            val isShotAction = !combo.shouldPassInstead && !combo.shouldDribbleFirst
+            val tapShotFailedRecently = lastTapShotAtMs > 0L && System.currentTimeMillis() - lastTapShotAtMs < 3000L
+            if (cfg.tapBallToFinish && isShotAction && !tapShotFailedRecently) {
+                // "CHẠM BÓNG ĐỂ DỨT ĐIỂM": chạm đúng tâm vòng (bóng) để sút; xa >= 18m thì giữ lâu tích lực rồi thả
+                lastTapShotAtMs = System.currentTimeMillis()
+                val holdMs = if (combo.distanceMeters >= 18) (combo.swipeDurationMs * 2L).coerceIn(420L, 720L) else 0L
+                val okTap = if (holdMs > 0L) {
+                    holdAtAsync(
+                        startX,
+                        startY,
+                        holdMs,
+                        label = "Giữ tích lực dứt điểm ${combo.distanceMeters}m: ${combo.cornerLabelVi} • ${combo.powerPercent}%",
+                        detail = "${metrics.entities.detectedSummaryVi} • ${combo.reasonVi}",
+                    )
+                } else {
+                    tapWithJitter(
+                        startX,
+                        startY,
+                        jitterRef,
+                        w,
+                        h,
+                        "Chạm bóng dứt điểm ${combo.distanceMeters}m: ${combo.cornerLabelVi}",
+                        "${combo.action.shortBadge} • chắc ${combo.certaintyPercent}% • ${combo.reasonVi}",
+                    )
+                }
+                if (!okTap) return
+                AutoPlayController.recordMatchShot(
+                    lockerImpact = combo.lockerRoomImpact,
+                    distanceMeters = combo.distanceMeters,
+                    xGPercent = combo.xGPercent,
+                    label = "${combo.action.shortBadge} (${combo.distanceMeters}m • chạm bóng)",
+                    distanceBand = combo.distanceBand,
+                )
+                return
+            }
+
             val ok1 = swipeLinearAsync(
                 startX = startX,
                 startY = startY,
@@ -733,6 +774,25 @@ class GameAccessibilityService : AccessibilityService() {
                     distanceMeters = combo.distanceMeters,
                     label = "${combo.action.shortBadge} (Vòng vàng)",
                 )
+            }
+
+            if (combo.shouldDribbleFirst && !combo.shouldPassInstead && cfg.dribbleForwardSteer) {
+                // "KÉO ĐỂ DI CHUYỂN": thêm nhịp kéo thứ 2 cùng hướng để rê xa hơn;
+                // bỏ chạm giữa màn hình vì "CHẠM BÓNG ĐỂ DỨT ĐIỂM" có thể vô tình sút mất bóng
+                delay(140L)
+                if ((!AutoPlayController.state.value.isAutoPlaying && loopJob?.isActive == true) || !isOnTarget()) return
+                val pulseEndX = (startX + refX(combo.aimOffsetRefX * 0.6f, w)).coerceIn(16f, w - 16f)
+                val pulseEndY = (startY + refY(combo.pullDownRefY * 0.8f, h)).coerceIn(16f, h - 16f)
+                swipeLinearAsync(
+                    startX = startX,
+                    startY = startY,
+                    endX = pulseEndX,
+                    endY = pulseEndY,
+                    durationMs = 190L,
+                    label = "${combo.action.shortBadge} (Nhịp 2): Rê tiếp về phía khung thành",
+                    detail = "Kéo chếch lên • né ${if (combo.aimOffsetRefX > 0) "phải" else "trái"} • ${combo.reasonVi}",
+                )
+                return
             }
 
             delay(340L)
@@ -1130,6 +1190,21 @@ class GameAccessibilityService : AccessibilityService() {
         }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs.coerceAtLeast(80L)))
+            .build()
+        return dispatchGestureAwait(gesture, label, detail)
+    }
+
+    /** Giữ một điểm (press-hold-release) để tích lực sút rồi thả — "SEGURA PARA CARREGAR · SOLTE PARA CHUTAR". */
+    private suspend fun holdAtAsync(
+        x: Float,
+        y: Float,
+        durationMs: Long,
+        label: String,
+        detail: String,
+    ): Boolean {
+        val path = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(120L, 1500L)))
             .build()
         return dispatchGestureAwait(gesture, label, detail)
     }

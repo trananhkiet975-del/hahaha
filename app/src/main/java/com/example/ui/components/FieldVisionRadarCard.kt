@@ -302,6 +302,8 @@ fun FieldVisionRadarCard(
                                     autoDribbleLongShotCombo = enabled,
                                     autoDistanceShotStyle = enabled,
                                     autoCrossFromWide = enabled,
+                                    tapBallToFinish = enabled,
+                                    dribbleForwardSteer = enabled,
                                     balancePassShootEnabled = enabled,
                                     requireCertainGoalToShoot = enabled,
                                     enableSpinSwipe = if (enabled) true else cfg.enableSpinSwipe,
@@ -349,6 +351,44 @@ fun FieldVisionRadarCard(
                             AutoPlayController.recordLog(
                                 if (enabled) "Bật khóa 100% mới sút" else "Tắt khóa 100% mới sút",
                                 if (enabled) "Bot kiểm định 9 góc 3D; chỉ sút khi đạt 9/9 sạch lưới" else "Bot có thể sút thử ngay cả khi xG chưa đạt 100%",
+                                false,
+                            )
+                        },
+                    )
+                    RadarSwitchRow(
+                        title = "Chạm bóng để dứt điểm",
+                        subtitle = if (runtime.config.tapBallToFinish) {
+                            "BẬT: Chạm tâm vòng sút • xa ≥18m thì giữ tích lực rồi thả"
+                        } else {
+                            "TẮT: Vuốt kéo xuống để sút như cũ"
+                        },
+                        checked = runtime.config.tapBallToFinish,
+                        accent = ElectricCyan,
+                        testTag = "switch_tap_ball_finish",
+                        onCheckedChange = { enabled ->
+                            AutoPlayController.updateConfig(context) { it.copy(tapBallToFinish = enabled) }
+                            AutoPlayController.recordLog(
+                                if (enabled) "Bật chạm bóng dứt điểm" else "Tắt chạm bóng dứt điểm",
+                                if (enabled) "Chạm bóng để sút; giữ lâu rồi thả để tích lực sút xa" else "Quay lại kiểu vuốt kéo xuống",
+                                false,
+                            )
+                        },
+                    )
+                    RadarSwitchRow(
+                        title = "Rê bóng tiến về khung thành",
+                        subtitle = if (runtime.config.dribbleForwardSteer) {
+                            "BẬT: Vòng vàng xa ≥22m → kéo chếch lên, né đối thủ gần nhất"
+                        } else {
+                            "TẮT: Kéo rê thoát xuống như cũ"
+                        },
+                        checked = runtime.config.dribbleForwardSteer,
+                        accent = CyberAmber,
+                        testTag = "switch_dribble_forward",
+                        onCheckedChange = { enabled ->
+                            AutoPlayController.updateConfig(context) { it.copy(dribbleForwardSteer = enabled) }
+                            AutoPlayController.recordLog(
+                                if (enabled) "Bật rê tiến" else "Tắt rê tiến",
+                                if (enabled) "Kéo chếch lên khung thành khi có vòng vàng & khoảng trống" else "Quay lại kéo rê thoát xuống",
                                 false,
                             )
                         },
@@ -760,6 +800,8 @@ fun FieldVisionRadarCard(
                             autoDribbleLongShotCombo = true,
                             autoDistanceShotStyle = true,
                             autoCrossFromWide = true,
+                            tapBallToFinish = true,
+                            dribbleForwardSteer = true,
                             balancePassShootEnabled = true,
                             requireCertainGoalToShoot = true,
                             enableSpinSwipe = true,

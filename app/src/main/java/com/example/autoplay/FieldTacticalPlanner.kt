@@ -251,13 +251,21 @@ object FieldTacticalPlanner {
             )
         }
 
+        // "KÉO ĐỂ DI CHUYỂN": bóng xa khung thành, phía trước thoáng & đang có vòng vàng rê bóng
+        // -> tự rê tiến thay vì chuyền vội; chỉ áp dụng khi KHÔNG có cơ hội 100% và không cần cân bằng chuyền
+        val spaceAheadForDribble = blockingThreatAhead == null && !bothLanesBlocked &&
+            (nearestOpp == null || nearestOpp.distanceToBall >= 0.18f)
+        val wantForwardDribble = config.dribbleForwardSteer && isYellowDribbleSignal &&
+            distMeters >= 22 && spaceAheadForDribble && !isGuaranteed &&
+            !(config.balancePassShootEnabled && balance.consecutiveShots >= 4)
+
         // Allow dribble evasion only when actively signaled yellow circle & player is closely pressed with no pass needed first
-        val shouldDribble = config.autoDribbleLongShotCombo && !blockedByCertaintyGate && (
+        val shouldDribble = wantForwardDribble || (config.autoDribbleLongShotCombo && !blockedByCertaintyGate && (
             isYellowDribbleSignal ||
                 (blockingThreatAhead != null && blockingThreatAhead.distanceToBall < 0.14f)
-            )
+            ))
 
-        if (shouldPassNow && !(isYellowDribbleSignal && nearestOpp != null && nearestOpp.distanceToBall < 0.13f)) {
+        if (shouldPassNow && !wantForwardDribble && !(isYellowDribbleSignal && nearestOpp != null && nearestOpp.distanceToBall < 0.13f)) {
             // Find cleanest open teammate lane (opposite crowded side, advancing closer toward goal)
             val leftPocketX = (ball.x - 0.24f).coerceIn(0.16f, 0.42f)
             val rightPocketX = (ball.x + 0.24f).coerceIn(0.58f, 0.84f)
@@ -337,12 +345,21 @@ object FieldTacticalPlanner {
             val action = if (evadeRight) ComboActionType.DRIBBLE_EVADE_RIGHT else ComboActionType.DRIBBLE_EVADE_LEFT
             val aimRefX = if (evadeRight) 32 else -32
             val dribblePower = (58 + fatigueTrim).coerceIn(48, 68)
-            val pullDownY = 92f * (dribblePower / 60f).coerceIn(0.8f, 1.15f)
+            // "KÉO ĐỂ DI CHUYỂN": kéo chếch lên về phía khung thành (trục Y âm); bản cũ kéo xuống
+            val pullDownY = if (config.dribbleForwardSteer) {
+                -96f * (dribblePower / 60f).coerceIn(0.8f, 1.15f)
+            } else {
+                92f * (dribblePower / 60f).coerceIn(0.8f, 1.15f)
+            }
             val followCornerX = if (evadeRight) leftCornerX else rightCornerX
             val followCtrlX = ((pocketX + followCornerX) * 0.5f + if (evadeRight) 0.14f else -0.14f)
                 .coerceIn(0.08f, 0.92f)
 
-            val reason = "Hậu vệ áp sát tại ${distMeters}m (chắc $certaintyPct%) → rê thoát sang ${if (evadeRight) "phải" else "trái"} để mở góc sút chắc 100%"
+            val reason = if (config.dribbleForwardSteer) {
+                "Rê bóng tiến tại ${distMeters}m (chắc $certaintyPct%) → kéo chếch lên phía khung thành, né sang ${if (evadeRight) "phải" else "trái"} để mở góc sút chắc 100%"
+            } else {
+                "Hậu vệ áp sát tại ${distMeters}m (chắc $certaintyPct%) → rê thoát sang ${if (evadeRight) "phải" else "trái"} để mở góc sút chắc 100%"
+            }
 
             return ComboShotPlan(
                 action = action,

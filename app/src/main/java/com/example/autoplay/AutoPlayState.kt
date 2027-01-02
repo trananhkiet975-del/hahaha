@@ -97,13 +97,16 @@ data class AutoPlayConfig(
     val customStatPriorityOrder: List<PlayerStatAttribute> = StatBuildPreset.LONG_SHOT_SNIPER.order,
     val autoDistanceShotStyle: Boolean = true, // adapt shot style, power & spin to unified distance (7..36m)
     val autoCrossFromWide: Boolean = true, // góc hẹp lệch cánh -> tự tạt vào cấm địa thay vì sút góc hẹp
+    val tapBallToFinish: Boolean = true, // "CHẠM BÓNG ĐỂ DỨT ĐIỂM": chạm bóng để sút thay vì vuốt kéo xuống
+    val dribbleForwardSteer: Boolean = true, // "KÉO ĐỂ DI CHUYỂN": kéo rê chếch lên phía khung thành, né đối thủ gần nhất
     val balancePassShootEnabled: Boolean = true, // balance passes & shots to keep locker room happy
     val passShareTargetPercent: Int = 38, // ideal pass ratio (15..60%)
     val requireCertainGoalToShoot: Boolean = true, // strict 100% certainty gate: auto-pass unless 9/9 physics checks score cleanly
     val useGeminiReasoning: Boolean = false, // optional cloud Gemini tactical reasoning
 ) {
     val isAllInOneEnabled: Boolean
-        get() = autoEntityVision && autoDribbleLongShotCombo && autoDistanceShotStyle && autoCrossFromWide && balancePassShootEnabled && requireCertainGoalToShoot
+        get() = autoEntityVision && autoDribbleLongShotCombo && autoDistanceShotStyle && autoCrossFromWide &&
+            tapBallToFinish && dribbleForwardSteer && balancePassShootEnabled && requireCertainGoalToShoot
 }
 
 data class AutoPlayRuntimeState(
@@ -164,6 +167,8 @@ object AutoPlayController {
     private const val KEY_PLAYER_POSITION = "player_position"
     private const val KEY_DISTANCE_SHOT = "auto_distance_shot"
     private const val KEY_AUTO_CROSS = "auto_cross_from_wide"
+    private const val KEY_TAP_BALL_FINISH = "tap_ball_to_finish"
+    private const val KEY_DRIBBLE_FORWARD = "dribble_forward_steer"
     private const val KEY_BALANCE_PASS_SHOOT = "balance_pass_shoot"
     private const val KEY_PASS_TARGET_PCT = "pass_target_pct"
     private const val KEY_REQUIRE_CERTAIN_GOAL = "require_certain_goal_to_shoot"
@@ -249,6 +254,8 @@ object AutoPlayController {
             customStatPriorityOrder = savedOrder,
             autoDistanceShotStyle = prefs.getBoolean(KEY_DISTANCE_SHOT, true),
             autoCrossFromWide = prefs.getBoolean(KEY_AUTO_CROSS, true),
+            tapBallToFinish = prefs.getBoolean(KEY_TAP_BALL_FINISH, true),
+            dribbleForwardSteer = prefs.getBoolean(KEY_DRIBBLE_FORWARD, true),
             balancePassShootEnabled = prefs.getBoolean(KEY_BALANCE_PASS_SHOOT, true),
             passShareTargetPercent = prefs.getInt(KEY_PASS_TARGET_PCT, 38).coerceIn(15, 60),
             requireCertainGoalToShoot = prefs.getBoolean(KEY_REQUIRE_CERTAIN_GOAL, true),
@@ -319,6 +326,8 @@ object AutoPlayController {
             .putString(KEY_CUSTOM_STAT_ORDER, updated.customStatPriorityOrder.joinToString(",") { it.name })
             .putBoolean(KEY_DISTANCE_SHOT, updated.autoDistanceShotStyle)
             .putBoolean(KEY_AUTO_CROSS, updated.autoCrossFromWide)
+            .putBoolean(KEY_TAP_BALL_FINISH, updated.tapBallToFinish)
+            .putBoolean(KEY_DRIBBLE_FORWARD, updated.dribbleForwardSteer)
             .putBoolean(KEY_BALANCE_PASS_SHOOT, updated.balancePassShootEnabled)
             .putInt(KEY_PASS_TARGET_PCT, updated.passShareTargetPercent)
             .putBoolean(KEY_REQUIRE_CERTAIN_GOAL, updated.requireCertainGoalToShoot)
@@ -627,6 +636,8 @@ object AutoPlayController {
                 targetY = solution.targetY.coerceIn(0.10f, 0.55f),
                 autoDistanceShotStyle = true,
                 autoCrossFromWide = true,
+                tapBallToFinish = true,
+                dribbleForwardSteer = true,
                 autoEntityVision = true,
                 autoDribbleLongShotCombo = true,
                 balancePassShootEnabled = true,
@@ -646,6 +657,8 @@ object AutoPlayController {
                 autoDribbleLongShotCombo = true,
                 autoDistanceShotStyle = true,
                 autoCrossFromWide = true,
+                tapBallToFinish = true,
+                dribbleForwardSteer = true,
                 balancePassShootEnabled = true,
                 autoOffPitchLife = true,
                 autoFastForwardSim = true,

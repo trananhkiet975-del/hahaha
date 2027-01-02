@@ -257,10 +257,11 @@ object AutonomousDecisionBrain {
         }
         val trophySharpness = if (config.trophyHunterEnabled && chosenMode != MatchSituationType.DRIBBLE && profile.energy >= 45) 2 else 0
         val effectivePower = (modeBasePower + fatigueTrim + trophySharpness).coerceIn(chosenMode.basePowerMin, chosenMode.basePowerMax)
-        val pullDownRefY = if (chosenMode == MatchSituationType.DRIBBLE) {
-            95f * (effectivePower / 66f).coerceIn(0.8f, 1.15f)
-        } else {
-            135f * (effectivePower / 85f).coerceIn(0.75f, 1.28f)
+        val dribblePullY = 95f * (effectivePower / 66f).coerceIn(0.8f, 1.15f)
+        val pullDownRefY = when (chosenMode) {
+            // "KÉO ĐỂ DI CHUYỂN": rê chếch lên phía khung thành khi bật điều hướng rê tiến
+            MatchSituationType.DRIBBLE -> if (config.dribbleForwardSteer) -dribblePullY else dribblePullY
+            else -> 135f * (effectivePower / 85f).coerceIn(0.75f, 1.28f)
         }
 
         val baseSpinScale = (abs(config.curvePercent) / 55f).coerceIn(0.45f, 1.9f)
