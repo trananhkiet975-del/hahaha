@@ -504,7 +504,7 @@ class GameAccessibilityService : AccessibilityService() {
                     endX = spinEndX,
                     endY = ballCenterY,
                     durationMs = 145L,
-                    label = "${combo.action.shortBadge} (B2): Vuốt xoáy ${combo.distanceBand.labelVi}",
+                    label = "${combo.action.shortBadge} (B2): Vuốt xoáy ${combo.distanceMeters}m • chắc ${combo.certaintyPercent}%",
                     detail = "Xoáy ${combo.spinPercent}% • Độ đẹp ${combo.spectacleScore}/99 • xG ${combo.xGPercent}%",
                 )
             } else {

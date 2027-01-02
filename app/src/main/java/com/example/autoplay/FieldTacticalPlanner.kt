@@ -1,25 +1,27 @@
 package com.example.autoplay
 
+import com.example.football.ShotParams3D
+import com.example.football.ShotPhysics3D
+import com.example.football.ShotSimulationResult
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+/**
+ * Single unified distance model covering every range continuously (7m–36m+)
+ * instead of splitting shots into separate fixed bands.
+ */
 enum class ShotDistanceBand(val labelVi: String, val rangeMetersVi: String) {
-    CLOSE_BOX("Trong vòng cấm", "< 11m"),
-    MID_BOX("Rìa 11m – 16m50", "11–17m"),
-    EDGE_ARC("Vòng cung 16m50", "17–24m"),
-    DEEP_LONG("Tầm xa ngoài cấm", "> 24m"),
+    UNIFIED_ALL("Mọi cự ly (Hợp nhất)", "7–36m"),
 }
 
 enum class ComboActionType(val labelVi: String, val shortBadge: String, val isPassAction: Boolean = false) {
-    DRIBBLE_EVADE_LEFT("Rê né sang trái → Mở góc sút xa", "RÊ TRÁI"),
-    DRIBBLE_EVADE_RIGHT("Rê né sang phải → Mở góc sút xa", "RÊ PHẢI"),
-    SMART_PASS_ASSIST("Chuyền phối hợp (Giữ phòng thay đồ)", "CHUYỀN ĐĐ", isPassAction = true),
-    CLOSE_PLACED_FINISH("Đặt lòng lạnh lùng góc xa", "ĐẶT LÒNG"),
-    CLOSE_CORNER_FINISH("Cứa lòng / Vô lê rìa vòng cấm", "GÓC XA"),
-    LONG_SHOT_FINESSE("Sút xa cứa lòng góc chữ A", "CỨA XA"),
-    LONG_SHOT_POWER("Nã đại bác sút xa uy lực", "ĐẠI BÁC"),
+    DRIBBLE_EVADE_LEFT("Rê né sang trái → Tìm góc chắc vào", "RÊ TRÁI"),
+    DRIBBLE_EVADE_RIGHT("Rê né sang phải → Tìm góc chắc vào", "RÊ PHẢI"),
+    SMART_PASS_ASSIST("Tự chuyền (Chưa đủ 100% sút vào)", "CHUYỀN", isPassAction = true),
+    UNIFIED_GUARANTEED_SHOT("Sút tự động (Chắc 100% vào lưới)", "SÚT 100%"),
+    UNIFIED_LONG_SHOT("Sút xa tự động góc chữ A", "SÚT XA"),
 }
 
 data class BalanceSnapshot(
@@ -68,16 +70,23 @@ data class ComboShotPlan(
     val needsSpinSwipe: Boolean,
     val spectacleScore: Int,      // 0..99 beauty / top-bins index
     val xGPercent: Int,           // 0..99 estimated scoring probability
+    val certaintyPercent: Int,    // 0..100 strict 9-sample 3D certainty check
+    val isGuaranteedGoal: Boolean,// true ONLY when 9/9 physics checks score & shooting lane is open
+    val certaintySummaryVi: String,
+    val solvedParams3D: ShotParams3D,
+    val solvedResult3D: ShotSimulationResult,
     val lockerRoomImpact: Int,    // -8..+6 estimated dressing room morale change
     val cornerLabelVi: String,
     val reasonVi: String,
 )
 
 /**
- * Tactical planner combining:
- * 1) Detected Ball, Opponents, Goalkeeper, and Goal Frame
- * 2) Distance-adaptive shot selection (placed finish, box finesse/volley, top-bins banana curve, power rocket)
- * 3) Optimal Pass-vs-Shoot balance to protect locker room chemistry (teammate bond & coach trust)
+ * Unified 1-range tactical planner (7m–36m+ continuous curve) integrating:
+ * 1) Real 3D trajectory solver & 9-sample perturbation certainty check
+ * 2) Automatic Pass-vs-Shoot decision: when requireCertainGoalToShoot is ON,
+ *    ONLY shoots when certainty == 100% (9/9 clean goal samples + unblocked lane);
+ *    otherwise automatically passes to the cleanest open teammate pocket.
+ * 3) Smooth locker room pass/shoot balancing & fatigue compensation.
  */
 object FieldTacticalPlanner {
 
@@ -94,18 +103,36 @@ object FieldTacticalPlanner {
         val ball = entities.ball
         val opponents = entities.opponents
 
+        // Single continuous distance (7m..36m) — no split distance bands
         val distMeters = (entities.ballToGoalDist * 46f).roundToInt().coerceIn(7, 36)
-        val distanceBand = when {
-            distMeters < 11 -> ShotDistanceBand.CLOSE_BOX
-            distMeters < 17 -> ShotDistanceBand.MID_BOX
-            distMeters <= 24 -> ShotDistanceBand.EDGE_ARC
-            else -> ShotDistanceBand.DEEP_LONG
-        }
+        val distNorm = ((distMeters - 7f) / 29f).coerceIn(0f, 1f) // 0f at 7m, 1f at 36m
+        val distanceBand = ShotDistanceBand.UNIFIED_ALL
 
         val leftCornerX = (goal.leftX + goal.width * 0.14f).coerceIn(0.16f, 0.45f)
         val rightCornerX = (goal.rightX - goal.width * 0.14f).coerceIn(0.55f, 0.84f)
         val topBinsY = (goal.topY + goal.height * 0.24f).coerceIn(0.10f, 0.30f)
         val lowCornerY = (goal.bottomY - goal.height * 0.16f).coerceIn(goal.topY + 0.03f, goal.bottomY)
+
+        // Smoothly interpolate target height from low corner (close 7m) to upper corner (18m+)
+        val targetHeightBlend = ((distMeters - 9f) / 8f).coerceIn(0f, 1f)
+        val continuousShotY = lowCornerY + (topBinsY - lowCornerY) * targetHeightBlend
+
+        // Real-world FIFA 7.32m goal coordinates derived from radar entities
+        val goalHalfWidthNorm = (goal.width / 2f).coerceAtLeast(0.12f)
+        val liveKeeperX = ((gk.x - goal.centerX) / goalHalfWidthNorm * 2.8f).coerceIn(-2.8f, 2.8f)
+        val nearestBlocker = opponents.minByOrNull { abs(it.y - ball.y) }
+        val liveHasWall = distMeters >= 15 && nearestBlocker != null
+        val liveWallX = nearestBlocker?.let {
+            ((it.x - goal.centerX) / goalHalfWidthNorm * 2.4f).coerceIn(-2.4f, 2.4f)
+        } ?: 0.4f
+
+        // Solve the deadliest 3D shot for the exact continuous distance & check 9-sample certainty
+        val (solvedParams, solvedResult) = ShotPhysics3D.solveDeadliestShot(
+            distanceM = distMeters.toFloat(),
+            keeperX = liveKeeperX,
+            wallCenterX = liveWallX,
+            hasWall = liveHasWall,
+        )
 
         val gkLeftSpace = ((gk.x - goal.leftX) / goal.width).coerceIn(0f, 1f)
         val gkRightSpace = ((goal.rightX - gk.x) / goal.width).coerceIn(0f, 1f)
@@ -116,13 +143,13 @@ object FieldTacticalPlanner {
         val preferRight = when {
             rightLaneValue - leftLaneValue >= 6f -> true
             leftLaneValue - rightLaneValue >= 6f -> false
+            solvedParams.lateralAngleDeg > 1f -> true
+            solvedParams.lateralAngleDeg < -1f -> false
             lastCornerWasRight != null && config.alternateCorners -> !lastCornerWasRight
             else -> ball.x < goal.centerX
         }
         val shotTargetX = if (preferRight) rightCornerX else leftCornerX
         val laneHasNearbyOpp = (preferRight && entities.rightLaneBlocked) || (!preferRight && entities.leftLaneBlocked)
-        val openSpaceBonus = ((if (preferRight) gkRightSpace else gkLeftSpace) * 32f).toInt()
-        val estXg = (44 + openSpaceBonus - (if (laneHasNearbyOpp) 16 else 0) + (if (distanceBand == ShotDistanceBand.CLOSE_BOX) 24 else if (distanceBand == ShotDistanceBand.MID_BOX) 12 else if (distanceBand == ShotDistanceBand.DEEP_LONG) -10 else 0)).coerceIn(18, 94)
 
         val blockingThreatAhead = opponents.firstOrNull { opp ->
             opp.y < ball.y && opp.y > goal.bottomY && opp.distanceToBall < 0.22f
@@ -130,26 +157,42 @@ object FieldTacticalPlanner {
         val bothLanesBlocked = entities.leftLaneBlocked && entities.rightLaneBlocked
         val nearestOpp = opponents.minByOrNull { it.distanceToBall }
 
+        // Strict 100% certainty verification (center + 8 perturbed trajectories + clear lane check)
+        val laneBlockedStrict = laneHasNearbyOpp || bothLanesBlocked || (blockingThreatAhead != null && blockingThreatAhead.distanceToBall < 0.18f)
+        val certaintyReport = ShotPhysics3D.evaluateGoalCertainty(
+            params = solvedParams,
+            laneBlocked = laneBlockedStrict,
+        )
+        val isGuaranteed = certaintyReport.isGuaranteedGoal
+        val certaintyPct = certaintyReport.certaintyPercent
+
         val fatigueTrim = when {
-            profile.health < 50 || profile.energy < 25 -> -8
-            profile.energy < 40 -> -4
-            profile.form >= 80 -> 3
+            profile.health < 50 || profile.energy < 25 -> -6
+            profile.energy < 40 -> -3
+            profile.form >= 80 -> 2
             else -> 0
         }
 
-        // --- PASS-VS-SHOOT LOCKER ROOM BALANCE CHECK ---
+        // --- AUTOMATIC PASS vs SHOOT DECISION BASED ON DISTANCE & 100% CERTAINTY GATE ---
         val teammateBondLow = profile.teammateBond < 60
-        val lowProbLongRange = distanceBand == ShotDistanceBand.DEEP_LONG && laneHasNearbyOpp && estXg < 38
-        val shouldPassForBalance = config.balancePassShootEnabled && estXg < 78 && (
+        val lockerRoomPassNeeded = config.balancePassShootEnabled && (
             balance.consecutiveShots >= 4 ||
                 (balance.needsPassToProtectLockerRoom && !isYellowDribbleSignal) ||
-                (teammateBondLow && (balance.consecutiveShots >= 2 || lowProbLongRange)) ||
-                (isYellowDribbleSignal && balance.passPercent < config.passShareTargetPercent) ||
-                (lowProbLongRange && balance.passPercent <= config.passShareTargetPercent + 4)
+                (teammateBondLow && balance.consecutiveShots >= 2)
+            )
+        val blockedByCertaintyGate = config.requireCertainGoalToShoot && !isGuaranteed
+        val shouldPassNow = blockedByCertaintyGate || (lockerRoomPassNeeded && !isGuaranteed) || (
+            config.balancePassShootEnabled && balance.consecutiveShots >= 4
             )
 
-        if (shouldPassForBalance) {
-            // Find cleanest open teammate lane (opposite crowded side, advancing closer to box)
+        // Allow dribble evasion only when actively signaled yellow circle & player is closely pressed with no pass needed first
+        val shouldDribble = config.autoDribbleLongShotCombo && !blockedByCertaintyGate && (
+            isYellowDribbleSignal ||
+                (blockingThreatAhead != null && blockingThreatAhead.distanceToBall < 0.14f)
+            )
+
+        if (shouldPassNow && !(isYellowDribbleSignal && nearestOpp != null && nearestOpp.distanceToBall < 0.13f)) {
+            // Find cleanest open teammate lane (opposite crowded side, advancing closer toward goal)
             val leftPocketX = (ball.x - 0.24f).coerceIn(0.16f, 0.42f)
             val rightPocketX = (ball.x + 0.24f).coerceIn(0.58f, 0.84f)
             val passY = (ball.y - 0.14f).coerceIn(goal.bottomY + 0.16f, 0.64f)
@@ -158,18 +201,19 @@ object FieldTacticalPlanner {
             val rightCrowd = opponents.sumOf { opp -> max(0f, 0.30f - hypot(opp.x - rightPocketX, opp.y - passY)).toDouble() }.toFloat()
             val passRight = if (abs(rightCrowd - leftCrowd) > 0.02f) rightCrowd < leftCrowd else preferRight
             val teammateX = if (passRight) rightPocketX else leftPocketX
-            val passPower = (56 + fatigueTrim).coerceIn(46, 68)
-            val pullDownY = 88f * (passPower / 60f).coerceIn(0.8f, 1.15f)
+            val passPower = (54 + distNorm * 16f + fatigueTrim).roundToInt().coerceIn(46, 72)
+            val pullDownY = 88f * (passPower / 60f).coerceIn(0.8f, 1.2f)
             val aimRefX = if (passRight) 28 else -28
 
             val reason = buildString {
-                append("Cân bằng Chuyền/Sút (${balance.passPercent}%/${balance.shootPercent}%) • ")
-                when {
-                    balance.consecutiveShots >= 3 -> append("đã sút ${balance.consecutiveShots} lần liên tiếp → ")
-                    teammateBondLow -> append("điểm đồng đội thấp (${profile.teammateBond}%) → ")
-                    lowProbLongRange -> append("xG xa thấp ($estXg%) bị chắn → ")
+                if (blockedByCertaintyGate) {
+                    append("Chặn sút (cự ly ${distMeters}m • chắc $certaintyPct% < 100%) → ")
+                    append("tự chuyền sang ${if (passRight) "phải" else "trái"} tìm góc chắc 100%")
+                } else {
+                    append("Cân bằng Chuyền/Sút (${balance.passPercent}%/${balance.shootPercent}%) → ")
+                    append("chuyền sang ${if (passRight) "phải" else "trái"} giữ hòa khí phòng thay đồ")
                 }
-                append("chuyền thoáng sang ${if (passRight) "phải" else "trái"} giữ hòa khí phòng thay đồ")
+                append(" • ${certaintyReport.summaryVi}")
             }
 
             return ComboShotPlan(
@@ -192,19 +236,17 @@ object FieldTacticalPlanner {
                 swipeDurationMs = 310L,
                 needsSpinSwipe = false,
                 spectacleScore = 82,
-                xGPercent = (estXg + 14).coerceAtMost(88),
+                xGPercent = solvedResult.xgPercent.coerceAtMost(88),
+                certaintyPercent = certaintyPct,
+                isGuaranteedGoal = isGuaranteed,
+                certaintySummaryVi = certaintyReport.summaryVi,
+                solvedParams3D = solvedParams,
+                solvedResult3D = solvedResult,
                 lockerRoomImpact = +4,
                 cornerLabelVi = if (passRight) "đồng đội phải" else "đồng đội trái",
                 reasonVi = reason,
             )
         }
-
-        // --- DRIBBLE EVASION WHEN DEFENDER BLOCKS LANE ---
-        val shouldDribble = config.autoDribbleLongShotCombo && (
-            isYellowDribbleSignal ||
-                bothLanesBlocked ||
-                (blockingThreatAhead != null && blockingThreatAhead.distanceToBall < 0.165f)
-            )
 
         if (shouldDribble) {
             val leftPocketX = (ball.x - 0.19f).coerceIn(0.18f, 0.44f)
@@ -234,12 +276,7 @@ object FieldTacticalPlanner {
             val followCtrlX = ((pocketX + followCornerX) * 0.5f + if (evadeRight) 0.14f else -0.14f)
                 .coerceIn(0.08f, 0.92f)
 
-            val reason = buildString {
-                if (isYellowDribbleSignal) append("Vòng vàng rê bóng • ")
-                else if (bothLanesBlocked) append("2 hướng bị ${opponents.size} hậu vệ khóa • ")
-                else append("Hậu vệ áp sát • ")
-                append("Rê sang ${if (evadeRight) "phải" else "trái"} mở góc ${distanceBand.labelVi.lowercase()}")
-            }
+            val reason = "Hậu vệ áp sát tại ${distMeters}m (chắc $certaintyPct%) → rê thoát sang ${if (evadeRight) "phải" else "trái"} để mở góc sút chắc 100%"
 
             return ComboShotPlan(
                 action = action,
@@ -260,105 +297,64 @@ object FieldTacticalPlanner {
                 spinPercent = if (evadeRight) 35 else -35,
                 swipeDurationMs = 340L,
                 needsSpinSwipe = false,
-                spectacleScore = 88,
-                xGPercent = (estXg + 10).coerceAtMost(84),
+                spectacleScore = 86,
+                xGPercent = solvedResult.xgPercent,
+                certaintyPercent = certaintyPct,
+                isGuaranteedGoal = isGuaranteed,
+                certaintySummaryVi = certaintyReport.summaryVi,
+                solvedParams3D = solvedParams,
+                solvedResult3D = solvedResult,
                 lockerRoomImpact = 0,
                 cornerLabelVi = if (evadeRight) "thoát phải" else "thoát trái",
                 reasonVi = reason,
             )
         }
 
-        // --- DISTANCE-ADAPTIVE FINISHING & SPECTACULAR SHOT ---
-        val offsetFromGoalCenter = abs(ball.x - goal.centerX)
-        val action = if (config.autoDistanceShotStyle) {
-            when (distanceBand) {
-                ShotDistanceBand.CLOSE_BOX -> ComboActionType.CLOSE_PLACED_FINISH
-                ShotDistanceBand.MID_BOX -> ComboActionType.CLOSE_CORNER_FINISH
-                ShotDistanceBand.EDGE_ARC -> ComboActionType.LONG_SHOT_FINESSE
-                ShotDistanceBand.DEEP_LONG -> if (laneHasNearbyOpp || offsetFromGoalCenter >= 0.12f) {
-                    ComboActionType.LONG_SHOT_FINESSE
-                } else {
-                    ComboActionType.LONG_SHOT_POWER
-                }
-            }
+        // --- UNIFIED CONTINUOUS SHOT (Guaranteed 100% when gate is active, or best 3D shot otherwise) ---
+        val action = if (isGuaranteed) {
+            ComboActionType.UNIFIED_GUARANTEED_SHOT
         } else {
-            when {
-                entities.isLongShotRange && (laneHasNearbyOpp || config.enableSpinSwipe) -> ComboActionType.LONG_SHOT_FINESSE
-                entities.isLongShotRange -> ComboActionType.LONG_SHOT_POWER
-                else -> ComboActionType.CLOSE_CORNER_FINISH
-            }
+            ComboActionType.UNIFIED_LONG_SHOT
         }
-
-        val shotTargetY = if (action == ComboActionType.CLOSE_PLACED_FINISH) lowCornerY else topBinsY
         val cornerVi = when {
-            action == ComboActionType.CLOSE_PLACED_FINISH -> if (preferRight) "góc thấp phải" else "góc thấp trái"
+            targetHeightBlend < 0.35f -> if (preferRight) "góc thấp phải" else "góc thấp trái"
             else -> if (preferRight) "góc phải chữ A" else "góc trái chữ A"
         }
 
-        val basePower = when (action) {
-            ComboActionType.CLOSE_PLACED_FINISH -> 68
-            ComboActionType.CLOSE_CORNER_FINISH -> 77
-            ComboActionType.LONG_SHOT_FINESSE -> 85 + ((distMeters - 17) / 4).coerceIn(0, 5)
-            ComboActionType.LONG_SHOT_POWER -> 92 + ((distMeters - 24) / 3).coerceIn(0, 6)
-            else -> config.powerPercent
-        }
-        val effectivePower = (basePower + fatigueTrim).coerceIn(60, 98)
-        val pullDownRefY = 135f * (effectivePower / 85f).coerceIn(0.75f, 1.24f)
+        // Blend solved 3D power smoothly with distance & fatigue
+        val effectivePower = (solvedParams.powerPercent + fatigueTrim).coerceIn(58, 99)
+        val pullDownRefY = 135f * (effectivePower / 85f).coerceIn(0.74f, 1.24f)
 
-        val rawSpinMagnitude = when (action) {
-            ComboActionType.CLOSE_PLACED_FINISH -> 30
-            ComboActionType.CLOSE_CORNER_FINISH -> 54
-            ComboActionType.LONG_SHOT_FINESSE -> if (laneHasNearbyOpp) 86 else 74
-            ComboActionType.LONG_SHOT_POWER -> 28
-            else -> abs(config.curvePercent)
+        val spinFrom3D = (-solvedParams.impactX * 95f).roundToInt()
+        val spinPercent = if (abs(spinFrom3D) >= 12) {
+            spinFrom3D.coerceIn(-95, 95)
+        } else {
+            val continuousMag = (28 + distNorm * 52f).roundToInt()
+            (if (preferRight) -continuousMag else continuousMag).coerceIn(-95, 95)
         }
-        val curveSign = if (preferRight) -1f else 1f
-        val spinPercent = (rawSpinMagnitude * curveSign).toInt().coerceIn(-95, 95)
-        val curveRefPx = (40f * (abs(spinPercent) / 55f).coerceIn(0.45f, 1.85f)) * curveSign
-
-        val durationMs = when (action) {
-            ComboActionType.CLOSE_PLACED_FINISH -> 270L
-            ComboActionType.CLOSE_CORNER_FINISH -> 320L
-            ComboActionType.LONG_SHOT_FINESSE -> 410L
-            ComboActionType.LONG_SHOT_POWER -> 255L
-            else -> 340L
-        }
+        val curveRefPx = (40f * (abs(spinPercent) / 55f).coerceIn(0.45f, 1.85f)) * (if (spinPercent >= 0) 1f else -1f)
+        val durationMs = (260L + (distNorm * 145f).toLong()).coerceIn(255L, 415L)
 
         val normalizedCornerDelta = ((shotTargetX - ball.x) * 62f).toInt()
         val aimOffsetRefX = normalizedCornerDelta.coerceIn(-36, 36).let {
             if (abs(it) < 12) (if (preferRight) 18 else -18) else it
         }
 
-        val lateralBend = abs(spinPercent) / 100f * when (distanceBand) {
-            ShotDistanceBand.CLOSE_BOX -> 0.08f
-            ShotDistanceBand.MID_BOX -> 0.14f
-            ShotDistanceBand.EDGE_ARC -> 0.24f
-            ShotDistanceBand.DEEP_LONG -> 0.18f
-        }
+        val lateralBend = (abs(spinPercent) / 100f) * (0.08f + distNorm * 0.16f)
         val ctrlX = ((ball.x + shotTargetX) * 0.5f + (if (preferRight) 1f else -1f) * lateralBend)
             .coerceIn(0.08f, 0.92f)
-        val ctrlY = (ball.y + shotTargetY) * 0.46f
+        val ctrlY = (ball.y + continuousShotY) * 0.46f
 
-        val spectacle = when (action) {
-            ComboActionType.LONG_SHOT_FINESSE -> (84 + (abs(spinPercent) * 0.15f).toInt()).coerceIn(80, 99)
-            ComboActionType.LONG_SHOT_POWER -> (82 + ((distMeters - 20) * 0.9f).toInt()).coerceIn(78, 97)
-            ComboActionType.CLOSE_CORNER_FINISH -> 76
-            ComboActionType.CLOSE_PLACED_FINISH -> 69
-            else -> 75
-        }
         val lockerImpact = when {
+            isGuaranteed -> +2
             balance.consecutiveShots >= 2 -> -3
             balance.passPercent < config.passShareTargetPercent - 8 -> -2
-            estXg >= 65 -> +1
             else -> 0
         }
 
         val reason = buildString {
-            append("${action.shortBadge} (~${distMeters}m • ${distanceBand.labelVi}) → $cornerVi")
-            if (entities.goalkeeper.detected) {
-                append(" (GK lệch ${if (gk.x < goal.centerX) "trái" else "phải"})")
-            }
-            if (laneHasNearbyOpp) append(" • Xoáy vòng qua hậu vệ")
+            append("${action.shortBadge} (~${distMeters}m • ${solvedParams.style.labelVi}) → $cornerVi • ")
+            append(certaintyReport.summaryVi)
             append(" • Lực $effectivePower% / Xoáy $spinPercent%")
         }
 
@@ -369,9 +365,9 @@ object FieldTacticalPlanner {
             shouldDribbleFirst = false,
             shouldPassInstead = false,
             targetX = shotTargetX,
-            targetY = shotTargetY,
+            targetY = continuousShotY,
             followUpShotX = shotTargetX,
-            followUpShotY = shotTargetY,
+            followUpShotY = continuousShotY,
             curveControlX = ctrlX,
             curveControlY = ctrlY,
             aimOffsetRefX = aimOffsetRefX,
@@ -380,9 +376,14 @@ object FieldTacticalPlanner {
             powerPercent = effectivePower,
             spinPercent = spinPercent,
             swipeDurationMs = durationMs,
-            needsSpinSwipe = config.enableSpinSwipe && action != ComboActionType.CLOSE_PLACED_FINISH,
-            spectacleScore = spectacle,
-            xGPercent = estXg,
+            needsSpinSwipe = config.enableSpinSwipe && abs(spinPercent) >= 24,
+            spectacleScore = solvedResult.spectacleScore.coerceIn(10, 99),
+            xGPercent = solvedResult.xgPercent,
+            certaintyPercent = certaintyPct,
+            isGuaranteedGoal = isGuaranteed,
+            certaintySummaryVi = certaintyReport.summaryVi,
+            solvedParams3D = solvedParams,
+            solvedResult3D = solvedResult,
             lockerRoomImpact = lockerImpact,
             cornerLabelVi = cornerVi,
             reasonVi = reason,

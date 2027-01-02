@@ -157,29 +157,25 @@ fun FieldVisionRadarCard(
         )
     }
 
-    // Derive real-world keeper & wall X positions (FIFA 7.32m goal width) directly from Radar entities
-    val goalHalfWidthNorm = (activeEntities.goal.width / 2f).coerceAtLeast(0.12f)
-    val liveKeeperX = ((activeEntities.goalkeeper.x - activeEntities.goal.centerX) / goalHalfWidthNorm * 2.8f).coerceIn(-2.8f, 2.8f)
-    val nearestBlocker = activeEntities.opponents.minByOrNull { kotlin.math.abs(it.y - activeEntities.ball.y) }
-    val liveHasWall = comboPlan.distanceMeters >= 15 && nearestBlocker != null
-    val liveWallX = nearestBlocker?.let {
-        ((it.x - activeEntities.goal.centerX) / goalHalfWidthNorm * 2.4f).coerceIn(-2.4f, 2.4f)
-    } ?: 0.4f
-
-    // Integrated 3D auto-aim solver: automatically finds the deadliest top-bins angle, elevation, power & spin
-    val autoSolvedPair = remember(comboPlan.distanceMeters, liveKeeperX, liveWallX, liveHasWall) {
-        ShotPhysics3D.solveDeadliestShot(
-            distanceM = comboPlan.distanceMeters.toFloat(),
-            keeperX = liveKeeperX,
-            wallCenterX = liveWallX,
-            hasWall = liveHasWall,
-        )
+    // Reuse the single 3D auto-aim solution already computed by FieldTacticalPlanner (zero duplicate solve)
+    val autoSolvedParams = comboPlan.solvedParams3D
+    val autoSolvedResult = comboPlan.solvedResult3D
+    val active3DParams = remember(autoSolvedParams, autoAim3D, manualAngleDeg) {
+        if (autoAim3D) autoSolvedParams else autoSolvedParams.copy(lateralAngleDeg = manualAngleDeg.coerceIn(-24f, 24f))
     }
-    val active3DParams = remember(autoSolvedPair, autoAim3D, manualAngleDeg) {
-        if (autoAim3D) autoSolvedPair.first else autoSolvedPair.first.copy(lateralAngleDeg = manualAngleDeg.coerceIn(-24f, 24f))
+    val active3DResult = remember(active3DParams, autoAim3D, autoSolvedResult) {
+        if (autoAim3D) autoSolvedResult else ShotPhysics3D.simulate(active3DParams)
     }
-    val active3DResult = remember(active3DParams, autoAim3D, autoSolvedPair) {
-        if (autoAim3D) autoSolvedPair.second else ShotPhysics3D.simulate(active3DParams)
+    val active3DCertainty = remember(active3DParams, autoAim3D, comboPlan.certaintyPercent, comboPlan.isGuaranteedGoal, comboPlan.certaintySummaryVi, activeEntities.leftLaneBlocked, activeEntities.rightLaneBlocked) {
+        if (autoAim3D) {
+            Triple(comboPlan.certaintyPercent, comboPlan.isGuaranteedGoal, comboPlan.certaintySummaryVi)
+        } else {
+            val report = ShotPhysics3D.evaluateGoalCertainty(
+                params = active3DParams,
+                laneBlocked = activeEntities.leftLaneBlocked && activeEntities.rightLaneBlocked,
+            )
+            Triple(report.certaintyPercent, report.isGuaranteedGoal, report.summaryVi)
+        }
     }
 
     fun play3DKick() {
@@ -294,8 +290,8 @@ fun FieldVisionRadarCard(
             ) {
                 Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
                     RadarSwitchRow(
-                        title = "Tất cả trong 1 (Tự động hoàn toàn)",
-                        subtitle = "Nhận diện • Rê né → Sút theo cự ly • Cân bằng Chuyền/Sút",
+                        title = "Tất cả trong 1 (Hợp nhất mọi cự ly)",
+                        subtitle = "Gộp 7–36m • Tự Chuyền/Sút • Khóa 100% chắc vào mới sút",
                         checked = allInOneEnabled,
                         accent = EmeraldMint,
                         testTag = "switch_all_in_one",
@@ -306,12 +302,13 @@ fun FieldVisionRadarCard(
                                     autoDribbleLongShotCombo = enabled,
                                     autoDistanceShotStyle = enabled,
                                     balancePassShootEnabled = enabled,
+                                    requireCertainGoalToShoot = enabled,
                                     enableSpinSwipe = if (enabled) true else cfg.enableSpinSwipe,
                                 )
                             }
                             AutoPlayController.recordLog(
                                 if (enabled) "Bật Hợp nhất 1-trong-1" else "Tạm tắt Hợp nhất 1-trong-1",
-                                if (enabled) "Gộp nhận diện + rê né + sút theo cự ly + cân bằng chuyền/sút" else "Người dùng tắt nhanh toàn bộ mô-đun tự động",
+                                if (enabled) "Gộp 1 cự ly 7–36m + khóa chắc 100% mới sút + tự chuyền khi rủi ro" else "Người dùng tắt nhanh toàn bộ mô-đun tự động",
                                 false,
                             )
                         },
@@ -324,17 +321,37 @@ fun FieldVisionRadarCard(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            RadarCapabilityPill("Nhận diện thực thể", pillBg, pillFg, Modifier.weight(1f))
-                            RadarCapabilityPill("Rê né → Sút xa", pillBg, pillFg, Modifier.weight(1f))
+                            RadarCapabilityPill("Hợp nhất 1 cự ly (7–36m)", pillBg, pillFg, Modifier.weight(1f))
+                            RadarCapabilityPill("Tự chọn Chuyền / Sút", pillBg, pillFg, Modifier.weight(1f))
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            RadarCapabilityPill("Sút theo cự ly", pillBg, pillFg, Modifier.weight(1f))
-                            RadarCapabilityPill("Cân bằng Chuyền/Sút", pillBg, pillFg, Modifier.weight(1f))
+                            RadarCapabilityPill("Khóa 100% chắc vào mới sút", pillBg, pillFg, Modifier.weight(1f))
+                            RadarCapabilityPill("Cân bằng Phòng thay đồ", pillBg, pillFg, Modifier.weight(1f))
                         }
                     }
+                    Spacer(Modifier.height(6.dp))
+                    RadarSwitchRow(
+                        title = "Chỉ sút khi chắc chắn 100% vào",
+                        subtitle = if (runtime.config.requireCertainGoalToShoot) {
+                            "BẬT: Dưới 100% hoặc bị chắn → tự động Chuyền"
+                        } else {
+                            "TẮT: Cho phép sút kể cả khi < 100%"
+                        },
+                        checked = runtime.config.requireCertainGoalToShoot,
+                        accent = CyberAmber,
+                        testTag = "switch_require_certain_goal",
+                        onCheckedChange = { enabled ->
+                            AutoPlayController.updateConfig(context) { it.copy(requireCertainGoalToShoot = enabled) }
+                            AutoPlayController.recordLog(
+                                if (enabled) "Bật khóa 100% mới sút" else "Tắt khóa 100% mới sút",
+                                if (enabled) "Bot kiểm định 9 góc 3D; chỉ sút khi đạt 9/9 sạch lưới" else "Bot có thể sút thử ngay cả khi xG chưa đạt 100%",
+                                false,
+                            )
+                        },
+                    )
                 }
             }
 
@@ -369,7 +386,7 @@ fun FieldVisionRadarCard(
                             )
                             Column {
                                 Text(
-                                    text = if (hasLive) "TRỰC TIẾP • Tự xử lý mọi cự ly" else "TỰ ĐỘNG HỢP NHẤT • Chờ game",
+                                    text = if (hasLive) "TRỰC TIẾP • 1 cự ly hợp nhất (7–36m)" else "HỢP NHẤT 1 CỰ LY • Chờ game",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = if (hasLive) EmeraldMint else Color.White,
@@ -378,9 +395,9 @@ fun FieldVisionRadarCard(
                                 )
                                 Text(
                                     text = if (hasLive) {
-                                        "Đã tự gộp: <11m • 11–17m • 17–24m • >24m • Rê né"
+                                        "Cự ly hiện tại: ${comboPlan.distanceMeters}m • ${comboPlan.certaintySummaryVi}"
                                     } else {
-                                        "Đang mô phỏng ${scenarioIndex + 1}/${ALL_SCENARIOS.size}: ${selectedScenario.labelVi} (chạm radar để đổi)"
+                                        "Thử cảnh ${scenarioIndex + 1}/${ALL_SCENARIOS.size}: ${comboPlan.distanceMeters}m (chạm radar đổi)"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -404,37 +421,74 @@ fun FieldVisionRadarCard(
                         }
                     }
 
-                    // Slim progress indicator uniting all 5 tactical phases
-                    val phaseProgress = if (hasLive) 1f else (scenarioIndex + 1).toFloat() / ALL_SCENARIOS.size.toFloat()
+                    // Single unified continuous distance progress bar (7m -> 36m)
+                    val unifiedDistFrac = ((comboPlan.distanceMeters - 7f) / 29f).coerceIn(0.05f, 1f)
+                    val gateColor = when {
+                        comboPlan.isGuaranteedGoal -> EmeraldMint
+                        comboPlan.shouldPassInstead -> ElectricCyan
+                        else -> CyberAmber
+                    }
                     LinearProgressIndicator(
-                        progress = { phaseProgress },
-                        color = if (hasLive) EmeraldMint else ElectricCyan,
+                        progress = { unifiedDistFrac },
+                        color = gateColor,
                         trackColor = Color.White.copy(alpha = 0.08f),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(4.dp)
+                            .height(6.dp)
                             .clip(RoundedCornerShape(50)),
                     )
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val labels = listOf("<11m", "11–17m", "17–24m", ">24m", "Rê né")
-                        labels.forEachIndexed { idx, label ->
-                            val isActive = hasLive || idx == scenarioIndex
+                        Text(
+                            text = "Khoảng cách hợp nhất: ${comboPlan.distanceMeters}m / 7–36m",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                        Surface(
+                            color = gateColor.copy(alpha = 0.18f),
+                            shape = RoundedCornerShape(50),
+                        ) {
                             Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
-                                color = when {
-                                    hasLive -> EmeraldMint
-                                    idx == scenarioIndex -> ElectricCyan
-                                    else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                text = when {
+                                    comboPlan.isGuaranteedGoal -> "ĐỦ 100% → SÚT"
+                                    comboPlan.shouldPassInstead -> "CHẮC ${comboPlan.certaintyPercent}% → CHUYỀN"
+                                    else -> "CHẮC ${comboPlan.certaintyPercent}% → RÊ/XỬ LÝ"
                                 },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = gateColor,
                                 maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                             )
                         }
+                    }
+
+                    // Active distance-tailored shooting style readout
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Kiểu sút theo cự ly (${comboPlan.distanceMeters}m): ${comboPlan.solvedParams3D.style.labelVi}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CyberAmber,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(end = 6.dp),
+                        )
+                        Text(
+                            text = comboPlan.solvedParams3D.style.badgeVi,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ElectricCyan,
+                            maxLines = 1,
+                        )
                     }
                 }
             }
@@ -542,12 +596,12 @@ fun FieldVisionRadarCard(
                                 )
                             }
                             Text(
-                                text = "Góc ${active3DParams.lateralAngleDeg.roundToInt()}° / Nâng ${active3DParams.elevationDeg.roundToInt()}° • Lực ${active3DParams.powerPercent}% (${active3DResult.speedKmh} km/h) • xG ${active3DResult.xgPercent}%",
+                                text = "Góc ${active3DParams.lateralAngleDeg.roundToInt()}° / Nâng ${active3DParams.elevationDeg.roundToInt()}° • Lực ${active3DParams.powerPercent}% (${active3DResult.speedKmh} km/h) • Chắc ${active3DCertainty.first}%",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = if (active3DCertainty.second) EmeraldMint else CyberAmber,
                             )
                             Text(
-                                text = active3DResult.adviceVi,
+                                text = "${active3DCertainty.third} • ${active3DResult.adviceVi}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -618,10 +672,15 @@ fun FieldVisionRadarCard(
             }
 
             // Metrics strip
+            val certaintyColor = when {
+                comboPlan.isGuaranteedGoal -> EmeraldMint
+                comboPlan.certaintyPercent >= 70 -> CyberAmber
+                else -> SignalCoral
+            }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                RadarKpiBox("Độ đẹp", "${comboPlan.spectacleScore}/99", CyberAmber, Modifier.weight(1f))
-                RadarKpiBox("xG vào", "${comboPlan.xGPercent}%", EmeraldMint, Modifier.weight(1f))
-                RadarKpiBox("Lực", "${comboPlan.powerPercent}%", ElectricCyan, Modifier.weight(1f))
+                RadarKpiBox("Cự ly", "${comboPlan.distanceMeters}m", ElectricCyan, Modifier.weight(1f))
+                RadarKpiBox("Chắc vào", "${comboPlan.certaintyPercent}%", certaintyColor, Modifier.weight(1f))
+                RadarKpiBox("Lực", "${comboPlan.powerPercent}%", CyberAmber, Modifier.weight(1f))
                 RadarKpiBox("Xoáy", "${comboPlan.spinPercent}%", SignalCoral, Modifier.weight(1f))
             }
 
@@ -700,6 +759,7 @@ fun FieldVisionRadarCard(
                             autoDribbleLongShotCombo = true,
                             autoDistanceShotStyle = true,
                             balancePassShootEnabled = true,
+                            requireCertainGoalToShoot = true,
                             enableSpinSwipe = true,
                             powerPercent = targetPower.coerceIn(40, 100),
                             curvePercent = targetSpin.coerceIn(-95, 95),

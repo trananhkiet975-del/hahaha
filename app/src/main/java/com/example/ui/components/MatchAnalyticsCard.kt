@@ -64,9 +64,12 @@ fun MatchAnalyticsCard(
         val withXg = shotEvents.filter { it.xGPercent > 0 }
         if (withXg.isEmpty()) 0 else withXg.map { it.xGPercent }.average().toInt()
     }
-    val bandCounts = remember(shotEvents) {
-        ShotDistanceBand.entries.associateWith { band ->
-            shotEvents.count { it.distanceBand == band }
+    val distanceSummary = remember(shotEvents) {
+        val dists = shotEvents.map { it.distanceMeters }.filter { it > 0 }
+        if (dists.isEmpty()) {
+            "Chưa có cú sút"
+        } else {
+            "TB ${dists.average().toInt()}m • Dải ${dists.minOrNull()}–${dists.maxOrNull()}m"
         }
     }
 
@@ -166,33 +169,30 @@ fun MatchAnalyticsCard(
                 )
             }
 
-            // Distance Band Breakdown
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "Phân bố cự ly dứt điểm",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+            // Single Unified Distance Range Summary
+            Surface(
+                color = SurfaceElevated,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, OutlineSubtle.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    ShotDistanceBand.entries.forEach { band ->
-                        val count = bandCounts[band] ?: 0
-                        Surface(
-                            color = SurfaceElevated,
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.border(1.dp, OutlineSubtle.copy(alpha = 0.45f), RoundedCornerShape(8.dp)),
-                        ) {
-                            Text(
-                                text = "${band.rangeMetersVi}: $count",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (count > 0) CyberAmber else MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontWeight = if (count > 0) FontWeight.Bold else FontWeight.Normal,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            )
-                        }
-                    }
+                    Text(
+                        text = "Cự ly hợp nhất (${ShotDistanceBand.UNIFIED_ALL.rangeMetersVi})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = distanceSummary,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (shotEvents.isNotEmpty()) CyberAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = if (shotEvents.isNotEmpty()) FontWeight.Bold else FontWeight.Normal,
+                    )
                 }
             }
 

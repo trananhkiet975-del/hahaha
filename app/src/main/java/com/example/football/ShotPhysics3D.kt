@@ -62,6 +62,14 @@ data class ShotSimulationResult(
     val keeperTargetX: Float,
 )
 
+data class ShotCertaintyReport(
+    val certaintyPercent: Int,    // 0..100 based on real 9-sample physics robustness
+    val isGuaranteedGoal: Boolean, // true ONLY when 9/9 samples score with clear post/GK margins
+    val passedChecks: Int,
+    val totalChecks: Int,
+    val summaryVi: String,
+)
+
 /**
  * Real 3D soccer ball flight physics engine using FIFA goal dimensions (7.32m x 2.44m),
  * gravity, aerodynamic drag, Magnus lateral/vertical spin forces, and optional knuckleball wobble.
@@ -273,13 +281,36 @@ object ShotPhysics3D {
      * and defender wall position, then runs fine-grain refinement around the winning shot
      * to lock onto the most unsaveable, highest-xG top-bins corner possible.
      */
+    /**
+     * Distance-tailored signature shooting styles across the unified 7–36m range:
+     * - 7–11m:  Delicate placed Finesse / Panenka chip
+     * - 12–16m: Driven corner Power / sharp Finesse
+     * - 17–22m: High-bend Finesse / outside-foot Trivela
+     * - 23–28m: Explosive Trivela / Power top-bins / Knuckleball
+     * - 29–36m: Swerving Knuckleball / long-range Power rocket
+     */
+    fun recommendedStylesForDistance(distanceM: Float, hasWall: Boolean = distanceM >= 15f): List<ShotStyle3D> {
+        val d = distanceM.coerceIn(7f, 36f)
+        return when {
+            d <= 11f -> listOf(ShotStyle3D.PANENKA_CHIP, ShotStyle3D.FINESSE, ShotStyle3D.POWER_TOP_BINS)
+            d <= 16f -> listOf(ShotStyle3D.FINESSE, ShotStyle3D.POWER_TOP_BINS, ShotStyle3D.TRIVELA)
+            d <= 22f -> if (hasWall) {
+                listOf(ShotStyle3D.FINESSE, ShotStyle3D.TRIVELA, ShotStyle3D.POWER_TOP_BINS)
+            } else {
+                listOf(ShotStyle3D.TRIVELA, ShotStyle3D.FINESSE, ShotStyle3D.POWER_TOP_BINS)
+            }
+            d <= 28f -> listOf(ShotStyle3D.TRIVELA, ShotStyle3D.KNUCKLE, ShotStyle3D.POWER_TOP_BINS, ShotStyle3D.FINESSE)
+            else -> listOf(ShotStyle3D.KNUCKLE, ShotStyle3D.POWER_TOP_BINS, ShotStyle3D.TRIVELA, ShotStyle3D.FINESSE)
+        }
+    }
+
     fun solveDeadliestShot(
         distanceM: Float,
         keeperX: Float,
         wallCenterX: Float = 0.4f,
-        hasWall: Boolean = distanceM >= 16f,
+        hasWall: Boolean = distanceM >= 15f,
     ): Pair<ShotParams3D, ShotSimulationResult> {
-        val clampedDist = distanceM.coerceIn(9f, 34f)
+        val clampedDist = distanceM.coerceIn(7f, 36f)
         val clampedKeeper = keeperX.coerceIn(-2.8f, 2.8f)
         val clampedWall = wallCenterX.coerceIn(-2.4f, 2.4f)
         val seedBase = ShotParams3D(
@@ -288,19 +319,16 @@ object ShotPhysics3D {
             wallCenterX = clampedWall,
             hasWall = hasWall,
         )
-        val candidates = if (clampedDist < 12.5f) {
-            listOf(ShotStyle3D.FINESSE, ShotStyle3D.POWER_TOP_BINS, ShotStyle3D.PANENKA_CHIP)
-        } else if (clampedDist < 22f) {
-            listOf(ShotStyle3D.FINESSE, ShotStyle3D.TRIVELA, ShotStyle3D.POWER_TOP_BINS)
-        } else {
-            listOf(ShotStyle3D.TRIVELA, ShotStyle3D.KNUCKLE, ShotStyle3D.POWER_TOP_BINS, ShotStyle3D.FINESSE)
-        }
+        val candidates = recommendedStylesForDistance(clampedDist, hasWall)
+        val preferredStyle = candidates.first()
 
-        var bestParams = solveOptimalShot(seedBase.copy(style = candidates.first()))
+        var bestParams = solveOptimalShot(seedBase.copy(style = preferredStyle))
         var bestResult = simulate(bestParams)
-        var bestScore = scoreDeadliness(bestResult)
+        var bestScore = scoreDeadliness(bestResult) + if (bestParams.style == preferredStyle) 22f else 0f
 
-        for (style in candidates) {
+        for ((idx, style) in candidates.withIndex()) {
+            // Subtle bonus favoring the signature style for this exact distance when quality is tied
+            val signatureBonus = (candidates.size - idx) * 9f
             val rough = solveOptimalShot(
                 seedBase.copy(
                     style = style,
@@ -323,7 +351,7 @@ object ShotPhysics3D {
                             powerPercent = (rough.powerPercent + dp).coerceIn(45, 100),
                         )
                         val res = simulate(refined)
-                        val sc = scoreDeadliness(res)
+                        val sc = scoreDeadliness(res) + signatureBonus
                         if (sc > bestScore) {
                             bestScore = sc
                             bestParams = refined
@@ -334,6 +362,70 @@ object ShotPhysics3D {
             }
         }
         return bestParams to bestResult
+    }
+
+    /**
+     * Strict 100% certainty test: verifies the center shot AND 8 slight angle/elevation/power
+     * perturbations ALL score cleanly inside the frame (clearing posts, crossbar, wall & keeper).
+     */
+    fun evaluateGoalCertainty(
+        params: ShotParams3D,
+        laneBlocked: Boolean = false,
+    ): ShotCertaintyReport {
+        val perturbations = listOf(
+            Triple(0f, 0f, 0),
+            Triple(-0.85f, 0f, 0),
+            Triple(0.85f, 0f, 0),
+            Triple(0f, -0.8f, 0),
+            Triple(0f, 0.8f, 0),
+            Triple(-0.6f, -0.6f, -2),
+            Triple(0.6f, -0.6f, 2),
+            Triple(-0.6f, 0.6f, 2),
+            Triple(0.6f, 0.6f, -2),
+        )
+        var passed = 0
+        var failureReason = ""
+        for ((da, de, dp) in perturbations) {
+            val testParams = params.copy(
+                lateralAngleDeg = (params.lateralAngleDeg + da).coerceIn(-24f, 24f),
+                elevationDeg = (params.elevationDeg + de).coerceIn(4f, 40f),
+                powerPercent = (params.powerPercent + dp).coerceIn(40, 100),
+            )
+            val res = simulate(testParams)
+            val gp = res.goalCrossPoint
+            val safeFrame = gp != null &&
+                abs(gp.x) <= GOAL_HALF_WIDTH - 0.18f &&
+                gp.y >= 0.15f &&
+                gp.y <= GOAL_HEIGHT - 0.18f
+            val scored = (res.outcome == ShotOutcomeType.TOP_BINS_GOLAZO || res.outcome == ShotOutcomeType.GOAL) && safeFrame
+            if (scored) {
+                passed++
+            } else if (failureReason.isEmpty()) {
+                failureReason = when {
+                    res.outcome == ShotOutcomeType.WALL_BLOCKED -> "có nguy cơ chạm hàng rào"
+                    res.outcome == ShotOutcomeType.SAVED -> "thủ môn có thể chạm bóng"
+                    res.outcome == ShotOutcomeType.CROSSBAR_POST || !safeFrame -> "sát xà ngang / cột dọc"
+                    else -> "dễ chệch khung thành"
+                }
+            }
+        }
+        val total = perturbations.size
+        val rawPct = (passed * 100) / total
+        // If a defender visibly blocks the shooting lane on radar, cap certainty below 100%
+        val effectivePct = if (laneBlocked) min(rawPct, 52) else rawPct
+        val guaranteed = !laneBlocked && passed == total
+        val summary = when {
+            laneBlocked -> "Có hậu vệ chắn hướng sút ($effectivePct%)"
+            guaranteed -> "Đủ 100% ($passed/$total góc thử đều vào sạch lưới)"
+            else -> "Chưa đạt 100% ($passed/$total • $failureReason)"
+        }
+        return ShotCertaintyReport(
+            certaintyPercent = effectivePct,
+            isGuaranteedGoal = guaranteed,
+            passedChecks = passed,
+            totalChecks = total,
+            summaryVi = summary,
+        )
     }
 
     private fun scoreDeadliness(res: ShotSimulationResult): Float {
