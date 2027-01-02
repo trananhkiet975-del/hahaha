@@ -30,6 +30,10 @@ data class VisionMetrics(
     val goalLeftGreenRatio: Float = 0f,
     val goalRightGreenRatio: Float = 0f,
     val openGoalSide: OpenGoalSide = OpenGoalSide.BALANCED,
+    // Tự định vị: tâm thật của vòng điều khiển (đỏ = sút / vàng = rê-chuyền) theo tỷ lệ màn hình
+    val controlCenterX: Float = 0.50f,
+    val controlCenterY: Float = 0.769f,
+    val controlCenterDetected: Boolean = false,
     val entities: FieldEntities = FieldEntities(),
 )
 
@@ -119,12 +123,26 @@ object FootballLegacyVisionDetector {
         var redCount = 0
         var yellowCount = 0
         var circleTotal = 0
+        var redSumX = 0f
+        var redSumY = 0f
+        var yellowSumX = 0f
+        var yellowSumY = 0f
+        var redMinX = w
+        var redMaxX = -1
+        var redMinY = h
+        var redMaxY = -1
+        var yellowMinX = w
+        var yellowMaxX = -1
+        var yellowMinY = h
+        var yellowMaxY = -1
         val cx1 = (200f / REF_W * w).toInt().coerceIn(0, w - 1)
         val cy1 = (850f / REF_H * h).toInt().coerceIn(0, h - 1)
         val cx2 = (520f / REF_W * w).toInt().coerceIn(cx1 + 1, w)
         val cy2 = (1120f / REF_H * h).toInt().coerceIn(cy1 + 1, h)
         val circleStep = max(2, min(w, h) / 220)
         val hsvBuf = FloatArray(3)
+        val invW = 1f / w
+        val invH = 1f / h
 
         var y = cy1
         while (y < cy2) {
@@ -138,8 +156,20 @@ object FootballLegacyVisionDetector {
                 if (sv >= 120f && vv >= 120f) {
                     if (hv <= 10f || hv >= 170f) {
                         redCount++
+                        redSumX += x * invW
+                        redSumY += y * invH
+                        if (x < redMinX) redMinX = x
+                        if (x > redMaxX) redMaxX = x
+                        if (y < redMinY) redMinY = y
+                        if (y > redMaxY) redMaxY = y
                     } else if (hv in 20f..35f) {
                         yellowCount++
+                        yellowSumX += x * invW
+                        yellowSumY += y * invH
+                        if (x < yellowMinX) yellowMinX = x
+                        if (x > yellowMaxX) yellowMaxX = x
+                        if (y < yellowMinY) yellowMinY = y
+                        if (y > yellowMaxY) yellowMaxY = y
                     }
                 }
                 circleTotal++
@@ -150,6 +180,22 @@ object FootballLegacyVisionDetector {
 
         val redRatio = if (circleTotal > 0) redCount.toFloat() / circleTotal else 0f
         val yellowRatio = if (circleTotal > 0) yellowCount.toFloat() / circleTotal else 0f
+
+        // Tâm vòng điều khiển: chỉ tin khi vòng đủ điểm ảnh và không bị cắt ở mép vùng quét
+        val useRedRing = redCount >= yellowCount
+        val ringCount = if (useRedRing) redCount else yellowCount
+        val ringMinX = if (useRedRing) redMinX else yellowMinX
+        val ringMaxX = if (useRedRing) redMaxX else yellowMaxX
+        val ringMinY = if (useRedRing) redMinY else yellowMinY
+        val ringMaxY = if (useRedRing) redMaxY else yellowMaxY
+        val ringClipped = ringMaxX < 0 ||
+            ringMinX <= cx1 ||
+            ringMaxX + circleStep >= cx2 ||
+            ringMinY <= cy1 ||
+            ringMaxY + circleStep >= cy2
+        val controlDetected = ringCount >= 30 && !ringClipped && circleTotal > 0
+        val controlCx = if (controlDetected) (if (useRedRing) redSumX else yellowSumX) / ringCount else 0.50f
+        val controlCy = if (controlDetected) (if (useRedRing) redSumY else yellowSumY) / ringCount else 0.769f
 
         // 5. Goal-zone openness check (left vs right half of upper pitch y[280..520])
         val goalLeftGreen = measureMaskRatio(
@@ -216,6 +262,9 @@ object FootballLegacyVisionDetector {
             goalLeftGreenRatio = goalLeftGreen,
             goalRightGreenRatio = goalRightGreen,
             openGoalSide = resolvedOpenSide,
+            controlCenterX = controlCx,
+            controlCenterY = controlCy,
+            controlCenterDetected = controlDetected,
             entities = entities,
         )
     }

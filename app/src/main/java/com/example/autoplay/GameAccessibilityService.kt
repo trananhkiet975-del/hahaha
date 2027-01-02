@@ -530,8 +530,8 @@ class GameAccessibilityService : AccessibilityService() {
                 ),
             )
 
-            val startX = refX(360f, w)
-            val startY = cfg.ballOriginY.coerceIn(0.60f, 0.88f) * h
+            val startX = gestureOriginX(metrics, w)
+            val startY = gestureOriginY(cfg, metrics, h)
             val endX = (startX + refX(combo.aimOffsetRefX.toFloat(), w)).coerceIn(16f, w - 16f)
             val endY = (startY + refY(combo.pullDownRefY, h)).coerceIn(16f, h - 16f)
 
@@ -594,6 +594,7 @@ class GameAccessibilityService : AccessibilityService() {
                     h,
                     "${combo.action.shortBadge} (B2): Xác nhận giữa sân",
                     when {
+                        combo.action == ComboActionType.CROSS_INTO_BOX -> "Tạt bóng vào vòng cấm xa thủ môn"
                         combo.shouldPassInstead -> "Chuyền phối hợp giữ hòa khí phòng thay đồ"
                         combo.shouldDribbleFirst -> "Mở góc cho cú sút xa tiếp theo"
                         else -> "Chạm (360, 640)"
@@ -622,8 +623,8 @@ class GameAccessibilityService : AccessibilityService() {
             ),
         )
 
-        val startX = refX(360f, w)
-        val startY = cfg.ballOriginY.coerceIn(0.60f, 0.88f) * h
+        val startX = gestureOriginX(metrics, w)
+        val startY = gestureOriginY(cfg, metrics, h)
         val endX = (startX + refX(plan.aimOffsetRefX.toFloat(), w)).coerceIn(16f, w - 16f)
         val endY = (startY + refY(plan.pullDownRefY, h)).coerceIn(16f, h - 16f)
 
@@ -700,8 +701,8 @@ class GameAccessibilityService : AccessibilityService() {
             AutoPlayController.recordComboPlan(combo)
             lastCornerWasRight = combo.aimOffsetRefX > 0
 
-            val startX = refX(360f, w)
-            val startY = cfg.ballOriginY.coerceIn(0.60f, 0.88f) * h
+            val startX = gestureOriginX(metrics, w)
+            val startY = gestureOriginY(cfg, metrics, h)
             val endX = (startX + refX(combo.aimOffsetRefX.toFloat(), w)).coerceIn(16f, w - 16f)
             val endY = (startY + refY(combo.pullDownRefY, h)).coerceIn(16f, h - 16f)
 
@@ -711,10 +712,10 @@ class GameAccessibilityService : AccessibilityService() {
                 endX = endX,
                 endY = endY,
                 durationMs = combo.swipeDurationMs,
-                label = if (combo.shouldPassInstead) {
-                    "${combo.action.shortBadge} (Vòng vàng): Chuyền cân bằng"
-                } else {
-                    "${combo.action.shortBadge} (Vòng vàng): Né địch mở góc"
+                label = when {
+                    combo.action == ComboActionType.CROSS_INTO_BOX -> "Tạt bóng vào cấm địa (Vòng vàng)"
+                    combo.shouldPassInstead -> "${combo.action.shortBadge} (Vòng vàng): Chuyền cân bằng"
+                    else -> "${combo.action.shortBadge} (Vòng vàng): Né địch mở góc"
                 },
                 detail = "${metrics.entities.detectedSummaryVi} • ${combo.reasonVi}",
             )
@@ -743,7 +744,11 @@ class GameAccessibilityService : AccessibilityService() {
                 w,
                 h,
                 "${combo.action.shortBadge} (B2): Chốt hướng",
-                if (combo.shouldPassInstead) "Giữ hòa khí phòng thay đồ" else "Sẵn sàng sút xa khi vào vùng thoáng",
+                when {
+                    combo.action == ComboActionType.CROSS_INTO_BOX -> "Bóng tạt vào vòng cấm xa thủ môn"
+                    combo.shouldPassInstead -> "Giữ hòa khí phòng thay đồ"
+                    else -> "Sẵn sàng sút xa khi vào vùng thoáng"
+                },
             )
             return
         }
@@ -757,8 +762,8 @@ class GameAccessibilityService : AccessibilityService() {
         )
         lastCornerWasRight = plan.aimOffsetRefX > 0
 
-        val startX = refX(360f, w)
-        val startY = cfg.ballOriginY.coerceIn(0.60f, 0.88f) * h
+        val startX = gestureOriginX(metrics, w)
+        val startY = gestureOriginY(cfg, metrics, h)
         val endX = (startX + refX(plan.aimOffsetRefX.toFloat(), w)).coerceIn(16f, w - 16f)
         val endY = (startY + refY(plan.pullDownRefY, h)).coerceIn(16f, h - 16f)
 
@@ -1175,6 +1180,21 @@ class GameAccessibilityService : AccessibilityService() {
             null,
         )
     }
+
+    /** Tự định vị: ưu tiên tâm vòng điều khiển (đỏ/vàng) thật trên màn hình, thiếu thì dùng tỷ lệ mặc định. */
+    private fun gestureOriginX(metrics: VisionMetrics, w: Float): Float =
+        if (metrics.controlCenterDetected) {
+            (metrics.controlCenterX * w).coerceIn(w * 0.30f, w * 0.70f)
+        } else {
+            refX(360f, w)
+        }
+
+    private fun gestureOriginY(cfg: AutoPlayConfig, metrics: VisionMetrics, h: Float): Float =
+        if (metrics.controlCenterDetected) {
+            (metrics.controlCenterY * h).coerceIn(h * 0.66f, h * 0.88f)
+        } else {
+            cfg.ballOriginY.coerceIn(0.60f, 0.88f) * h
+        }
 
     private fun refX(x720: Float, screenW: Float): Float = (x720 / REF_W) * screenW
     private fun refY(y1280: Float, screenH: Float): Float = (y1280 / REF_H) * screenH

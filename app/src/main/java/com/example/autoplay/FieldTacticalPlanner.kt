@@ -22,6 +22,7 @@ enum class ComboActionType(val labelVi: String, val shortBadge: String, val isPa
     SMART_PASS_ASSIST("Tự chuyền (Chưa đủ 100% sút vào)", "CHUYỀN", isPassAction = true),
     UNIFIED_GUARANTEED_SHOT("Sút tự động (Chắc 100% vào lưới)", "SÚT 100%"),
     UNIFIED_LONG_SHOT("Sút xa tự động góc chữ A", "SÚT XA"),
+    CROSS_INTO_BOX("Tạt bóng vào cấm địa (góc hẹp)", "TẠT", isPassAction = true),
 }
 
 data class BalanceSnapshot(
@@ -184,6 +185,71 @@ object FieldTacticalPlanner {
         val shouldPassNow = blockedByCertaintyGate || (lockerRoomPassNeeded && !isGuaranteed) || (
             config.balancePassShootEnabled && balance.consecutiveShots >= 4
             )
+
+        // --- TỰ ĐỘNG CHỌN SÚT HAY TẠT: bóng lệch cánh (góc sút hẹp) thì tạt vào cấm địa cột xa thủ môn ---
+        val wideOffset = abs(ball.x - goal.centerX)
+        val isWideAngle = wideOffset >= 0.25f && distMeters >= 14
+        val closelyPressed = nearestOpp != null && nearestOpp.distanceToBall < 0.12f
+        val wantCross = config.autoCrossFromWide && isWideAngle && !closelyPressed && (
+            isYellowDribbleSignal || shouldPassNow || (config.requireCertainGoalToShoot && !isGuaranteed)
+            )
+        if (wantCross) {
+            val gkOnLeft = gk.x < goal.centerX - 0.02f
+            val gkOnRight = gk.x > goal.centerX + 0.02f
+            val crossRight = when {
+                gkOnLeft -> true      // thủ môn lệch trái -> tạt cột phải (xa thủ môn)
+                gkOnRight -> false    // thủ môn lệch phải -> tạt cột trái
+                else -> ball.x < goal.centerX // thủ môn đứng giữa -> tạt về cột xa phía đối diện bóng
+            }
+            val crossTargetX = if (crossRight) {
+                (goal.rightX - goal.width * 0.16f).coerceIn(0.55f, 0.86f)
+            } else {
+                (goal.leftX + goal.width * 0.16f).coerceIn(0.14f, 0.45f)
+            }
+            val crossTargetY = (goal.bottomY + 0.12f).coerceIn(goal.topY + 0.04f, 0.50f)
+            val crossPower = (76f + distNorm * 14f + fatigueTrim).roundToInt().coerceIn(66, 92)
+            val crossPullDownY = 116f * (crossPower / 80f).coerceIn(0.82f, 1.18f)
+            val rawCrossAim = ((crossTargetX - ball.x) * 70f).roundToInt()
+            val crossAimX = (if (abs(rawCrossAim) < 14) (if (crossRight) 22 else -22) else rawCrossAim)
+                .coerceIn(-42, 42)
+            val crossSpin = if (crossRight) -28 else 28
+            val crossCtrlX = ((ball.x + crossTargetX) * 0.5f + (if (crossRight) 0.12f else -0.12f))
+                .coerceIn(0.08f, 0.92f)
+            val reason = "Góc hẹp ~${distMeters}m (lệch cánh ${(wideOffset * 100f).roundToInt()}% • " +
+                "chắc $certaintyPct%) → TẠT vào cấm địa cột xa ${if (crossRight) "phải" else "trái"} " +
+                "(xa thủ môn) • Lực $crossPower%"
+
+            return ComboShotPlan(
+                action = ComboActionType.CROSS_INTO_BOX,
+                distanceBand = distanceBand,
+                distanceMeters = distMeters,
+                shouldDribbleFirst = false,
+                shouldPassInstead = true,
+                targetX = crossTargetX,
+                targetY = crossTargetY,
+                followUpShotX = crossTargetX,
+                followUpShotY = crossTargetY,
+                curveControlX = crossCtrlX,
+                curveControlY = (ball.y + crossTargetY) * 0.5f,
+                aimOffsetRefX = crossAimX,
+                pullDownRefY = crossPullDownY,
+                curveRefPx = 0f,
+                powerPercent = crossPower,
+                spinPercent = crossSpin,
+                swipeDurationMs = 260L,
+                needsSpinSwipe = false,
+                spectacleScore = 84,
+                xGPercent = solvedResult.xgPercent.coerceAtMost(80),
+                certaintyPercent = certaintyPct,
+                isGuaranteedGoal = isGuaranteed,
+                certaintySummaryVi = certaintyReport.summaryVi,
+                solvedParams3D = solvedParams,
+                solvedResult3D = solvedResult,
+                lockerRoomImpact = +4,
+                cornerLabelVi = if (crossRight) "tạt cột xa phải" else "tạt cột xa trái",
+                reasonVi = reason,
+            )
+        }
 
         // Allow dribble evasion only when actively signaled yellow circle & player is closely pressed with no pass needed first
         val shouldDribble = config.autoDribbleLongShotCombo && !blockedByCertaintyGate && (

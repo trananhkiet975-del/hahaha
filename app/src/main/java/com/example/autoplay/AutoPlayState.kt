@@ -96,6 +96,7 @@ data class AutoPlayConfig(
     val statUpgradeMode: StatUpgradeMode = StatUpgradeMode.BY_POSITION,
     val customStatPriorityOrder: List<PlayerStatAttribute> = StatBuildPreset.LONG_SHOT_SNIPER.order,
     val autoDistanceShotStyle: Boolean = true, // adapt shot style, power & spin to unified distance (7..36m)
+    val autoCrossFromWide: Boolean = true, // góc hẹp lệch cánh -> tự tạt vào cấm địa thay vì sút góc hẹp
     val balancePassShootEnabled: Boolean = true, // balance passes & shots to keep locker room happy
     val passShareTargetPercent: Int = 38, // ideal pass ratio (15..60%)
     val requireCertainGoalToShoot: Boolean = true, // strict 100% certainty gate: auto-pass unless 9/9 physics checks score cleanly
