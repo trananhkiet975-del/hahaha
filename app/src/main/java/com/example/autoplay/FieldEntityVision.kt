@@ -81,10 +81,24 @@ object FieldEntityVisionDetector {
     private const val GRID_COLS = 48
     private const val GRID_ROWS = 70
 
+    // Bộ đệm điểm ảnh dùng lại khi gọi bằng Bitmap (đường tương thích cũ)
+    private var reusePixels: IntArray = IntArray(0)
+
     fun detectEntities(bitmap: Bitmap): FieldEntities {
         val w = bitmap.width
         val h = bitmap.height
         if (w < 64 || h < 64) return FieldEntities()
+        if (reusePixels.size < w * h) reusePixels = IntArray(w * h)
+        bitmap.getPixels(reusePixels, 0, w, 0, 0, w, h)
+        return detectEntities(reusePixels, w, h)
+    }
+
+    /**
+     * Cùng thuật toán detectEntities(bitmap) nhưng đọc từ mảng ARGB đã lấy sẵn một lần
+     * (tránh hàng nghìn lời gọi getPixel qua JNI mỗi khung hình).
+     */
+    fun detectEntities(pixels: IntArray, w: Int, h: Int): FieldEntities {
+        if (w < 64 || h < 64 || pixels.size < w * h) return FieldEntities()
 
         // Downsampled HSV classification grid for ultra-fast (<8ms) zero-allocation scanning
         val isGrass = BooleanArray(GRID_COLS * GRID_ROWS)
@@ -100,7 +114,7 @@ object FieldEntityVisionDetector {
             val py = (((r + 0.5f) / GRID_ROWS) * h).toInt().coerceIn(0, h - 1)
             for (c in 0 until GRID_COLS) {
                 val px = (((c + 0.5f) / GRID_COLS) * w).toInt().coerceIn(0, w - 1)
-                val argb = bitmap.getPixel(px, py)
+                val argb = pixels[py * w + px]
                 rgbToHsv(argb, hsv)
                 val hv = hsv[0]
                 val sv = hsv[1]
@@ -124,13 +138,13 @@ object FieldEntityVisionDetector {
         }
 
         // 1. Detect Goal Frame (horizontal white crossbar + side posts + upper-pitch net texture)
-        val goal = detectGoalFrame(bitmap, isWhite, isGrass, lum, w, h)
+        val goal = detectGoalFrame(pixels, isWhite, isGrass, lum, w, h)
 
         // 2. Detect Goalkeeper inside/around goal mouth
         val goalkeeper = detectGoalkeeper(goal, isJerseyCandidate, isGrass, hueGrid, satGrid, lum)
 
         // 3. Detect Ball (compact bright white cluster surrounded by green grass)
-        val ball = detectBall(bitmap, isWhite, isGrass, isDarkBlob, w, h, goal)
+        val ball = detectBall(pixels, isWhite, isGrass, isDarkBlob, w, h, goal)
 
         // 4. Detect Opponents / Defenders between ball and goal using 4-connected blob clustering
         val rawOpponents = detectOpponents(
@@ -146,7 +160,7 @@ object FieldEntityVisionDetector {
     }
 
     private fun detectGoalFrame(
-        bitmap: Bitmap,
+        pixels: IntArray,
         isWhite: BooleanArray,
         isGrass: BooleanArray,
         lum: FloatArray,
@@ -217,7 +231,7 @@ object FieldEntityVisionDetector {
 
         if (bestRow < 0) {
             // Secondary refinement: high-res horizontal white-line check for thin crossbars
-            val refined = detectThinCrossbarHighRes(bitmap, w, h)
+            val refined = detectThinCrossbarHighRes(pixels, w, h)
             if (refined != null) return refined
             return DetectedGoal(detected = false, confidence = 0f)
         }
@@ -251,7 +265,7 @@ object FieldEntityVisionDetector {
         )
     }
 
-    private fun detectThinCrossbarHighRes(bitmap: Bitmap, w: Int, h: Int): DetectedGoal? {
+    private fun detectThinCrossbarHighRes(pixels: IntArray, w: Int, h: Int): DetectedGoal? {
         val hsv = FloatArray(3)
         val yStart = (h * 0.10f).toInt()
         val yEnd = (h * 0.34f).toInt()
@@ -269,13 +283,13 @@ object FieldEntityVisionDetector {
         while (y < yEnd) {
             var x = xStart
             while (x < xEnd) {
-                rgbToHsv(bitmap.getPixel(x, y), hsv)
+                rgbToHsv(pixels[y * w + x], hsv)
                 if (hsv[1] <= 46f && hsv[2] >= 200f) {
                     val runStart = x
                     var runHits = 0
                     var miss = 0
                     while (x < xEnd && miss <= 3) {
-                        rgbToHsv(bitmap.getPixel(x, y), hsv)
+                        rgbToHsv(pixels[y * w + x], hsv)
                         if (hsv[1] <= 50f && hsv[2] >= 195f) {
                             runHits++
                             miss = 0
@@ -416,7 +430,7 @@ object FieldEntityVisionDetector {
     }
 
     private fun detectBall(
-        bitmap: Bitmap,
+        pixels: IntArray,
         isWhite: BooleanArray,
         isGrass: BooleanArray,
         isDarkBlob: BooleanArray,
@@ -521,7 +535,7 @@ object FieldEntityVisionDetector {
 
         // High-res white circle scan if grid missed a small distant ball
         if (bestScore < 4.5f) {
-            val fine = detectFineBall(bitmap, w, h, goal)
+            val fine = detectFineBall(pixels, w, h, goal)
             if (fine != null) return fine
         }
 
@@ -535,7 +549,7 @@ object FieldEntityVisionDetector {
         )
     }
 
-    private fun detectFineBall(bitmap: Bitmap, w: Int, h: Int, goal: DetectedGoal): DetectedBall? {
+    private fun detectFineBall(pixels: IntArray, w: Int, h: Int, goal: DetectedGoal): DetectedBall? {
         val hsv = FloatArray(3)
         val yStart = (h * (goal.bottomY + 0.08f).coerceIn(0.30f, 0.45f)).toInt()
         val yEnd = (h * 0.78f).toInt()
@@ -551,7 +565,7 @@ object FieldEntityVisionDetector {
         while (y < yEnd) {
             var x = xStart
             while (x < xEnd) {
-                rgbToHsv(bitmap.getPixel(x, y), hsv)
+                rgbToHsv(pixels[y * w + x], hsv)
                 if (hsv[1] <= 42f && hsv[2] >= 210f) {
                     val r = max(6, min(w, h) / 36)
                     var grassRing = 0
@@ -561,9 +575,9 @@ object FieldEntityVisionDetector {
                         val sx = (x + dx).coerceIn(0, w - 1)
                         val syTop = (y - r).coerceIn(0, h - 1)
                         val syBot = (y + r).coerceIn(0, h - 1)
-                        rgbToHsv(bitmap.getPixel(sx, syTop), hsv)
+                        rgbToHsv(pixels[syTop * w + sx], hsv)
                         if (hsv[0] in 34f..86f && hsv[1] >= 36f) grassRing++
-                        rgbToHsv(bitmap.getPixel(sx, syBot), hsv)
+                        rgbToHsv(pixels[syBot * w + sx], hsv)
                         if (hsv[0] in 34f..86f && hsv[1] >= 36f) grassRing++
                         ringSamples += 2
                         dx += r

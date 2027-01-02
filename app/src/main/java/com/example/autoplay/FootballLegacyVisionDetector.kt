@@ -54,14 +54,30 @@ object FootballLegacyVisionDetector {
     // red / yellow circle: 1500 / (320*270) = 0.01736 -> 0.014 để bắt vòng mảnh ở màn hình độ phân giải cao
     private const val CIRCLE_THRESHOLD = 0.014f
 
+    // Bộ đệm điểm ảnh dùng lại giữa các khung hình (mỗi lúc chỉ phân tích 1 khung)
+    private var reusePixels: IntArray = IntArray(0)
+
+    private fun pixelBuffer(size: Int): IntArray {
+        if (reusePixels.size < size) {
+            reusePixels = IntArray(size)
+        }
+        return reusePixels
+    }
+
     fun detect(bitmap: Bitmap): VisionMetrics {
         val w = bitmap.width
         val h = bitmap.height
         if (w <= 0 || h <= 0) return VisionMetrics()
 
+        // Đọc toàn bộ điểm ảnh một lần và tái sử dụng bộ đệm (nhanh hơn getPixel từng điểm rất nhiều)
+        val pixels = pixelBuffer(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+
         // 1. PLAY MATCH orange button region: y[1110..1170], x[220..500]
         val orangeRatio = measureMaskRatio(
-            bitmap = bitmap,
+            pixels = pixels,
+            w = w,
+            h = h,
             x1 = (220f / REF_W * w).toInt(),
             y1 = (1110f / REF_H * h).toInt(),
             x2 = (500f / REF_W * w).toInt(),
@@ -73,7 +89,9 @@ object FootballLegacyVisionDetector {
 
         // 2. Simulation purple background region: y[250..450], x[100..620]
         val purpleRatio = measureMaskRatio(
-            bitmap = bitmap,
+            pixels = pixels,
+            w = w,
+            h = h,
             x1 = (100f / REF_W * w).toInt(),
             y1 = (250f / REF_H * h).toInt(),
             x2 = (620f / REF_W * w).toInt(),
@@ -85,7 +103,9 @@ object FootballLegacyVisionDetector {
 
         // 3. Pitch green region: y[300..800], x[100..620]
         val greenRatio = measureMaskRatio(
-            bitmap = bitmap,
+            pixels = pixels,
+            w = w,
+            h = h,
             x1 = (100f / REF_W * w).toInt(),
             y1 = (300f / REF_H * h).toInt(),
             x2 = (620f / REF_W * w).toInt(),
@@ -110,7 +130,7 @@ object FootballLegacyVisionDetector {
         while (y < cy2) {
             var x = cx1
             while (x < cx2) {
-                val pixel = bitmap.getPixel(x, y)
+                val pixel = pixels[y * w + x]
                 rgbToOpenCvHsv(pixel, hsvBuf)
                 val hv = hsvBuf[0]
                 val sv = hsvBuf[1]
@@ -133,7 +153,9 @@ object FootballLegacyVisionDetector {
 
         // 5. Goal-zone openness check (left vs right half of upper pitch y[280..520])
         val goalLeftGreen = measureMaskRatio(
-            bitmap = bitmap,
+            pixels = pixels,
+            w = w,
+            h = h,
             x1 = (110f / REF_W * w).toInt(),
             y1 = (280f / REF_H * h).toInt(),
             x2 = (360f / REF_W * w).toInt(),
@@ -143,7 +165,9 @@ object FootballLegacyVisionDetector {
             hv in 35f..85f && sv >= 40f && vv in 40f..220f
         }
         val goalRightGreen = measureMaskRatio(
-            bitmap = bitmap,
+            pixels = pixels,
+            w = w,
+            h = h,
             x1 = (360f / REF_W * w).toInt(),
             y1 = (280f / REF_H * h).toInt(),
             x2 = (610f / REF_W * w).toInt(),
@@ -171,7 +195,7 @@ object FootballLegacyVisionDetector {
 
         // 6. Detect Ball, Opponents, Goalkeeper & Goal whenever on the live pitch
         val entities = if (greenRatio > GREEN_THRESHOLD) {
-            FieldEntityVisionDetector.detectEntities(bitmap)
+            FieldEntityVisionDetector.detectEntities(pixels, w, h)
         } else {
             FieldEntities()
         }
@@ -197,7 +221,9 @@ object FootballLegacyVisionDetector {
     }
 
     private inline fun measureMaskRatio(
-        bitmap: Bitmap,
+        pixels: IntArray,
+        w: Int,
+        h: Int,
         x1: Int,
         y1: Int,
         x2: Int,
@@ -205,8 +231,6 @@ object FootballLegacyVisionDetector {
         step: Int,
         predicate: (h: Float, s: Float, v: Float) -> Boolean,
     ): Float {
-        val w = bitmap.width
-        val h = bitmap.height
         val sx1 = x1.coerceIn(0, w - 1)
         val sy1 = y1.coerceIn(0, h - 1)
         val sx2 = x2.coerceIn(sx1 + 1, w)
@@ -220,7 +244,7 @@ object FootballLegacyVisionDetector {
         while (y < sy2) {
             var x = sx1
             while (x < sx2) {
-                rgbToOpenCvHsv(bitmap.getPixel(x, y), hsv)
+                rgbToOpenCvHsv(pixels[y * w + x], hsv)
                 if (predicate(hsv[0], hsv[1], hsv[2])) {
                     hits++
                 }
