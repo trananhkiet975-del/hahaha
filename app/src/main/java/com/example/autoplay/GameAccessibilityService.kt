@@ -472,14 +472,15 @@ class GameAccessibilityService : AccessibilityService() {
                 .joinToString(" ")
                 .trim()
 
-            if (rawText.isNotEmpty() && rawText.length <= 90) {
-                if (textsOut.size < 45) textsOut.add(rawText)
+            if (rawText.isNotEmpty() && rawText.length <= 170) {
+                if (textsOut.size < 60) textsOut.add(rawText)
                 val clickable = findClickableAncestor(node)
                 if (clickable != null && clickable.isEnabled && clickable.isVisibleToUser && !isUnsafeKeyword(rawText.lowercase())) {
                     val rect = Rect()
                     clickable.getBoundsInScreen(rect)
                     if (rect.width() >= 28 && rect.height() >= 24 && rawText.length >= 2) {
-                        optionsOut.add(rawText.take(60) to clickable)
+                        // Giữ trọn câu trả lời phỏng vấn (có thể dài) để không mất từ khóa quan hệ
+                        optionsOut.add(rawText.take(140) to clickable)
                     }
                 }
             }

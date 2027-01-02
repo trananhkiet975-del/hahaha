@@ -106,6 +106,31 @@ object AutonomousDecisionBrain {
     private val MORALE_REGEX = Regex("""(?:morale|tinh thần|happiness|hạnh phúc)[^0-9]{0,12}(\d{1,3})\s*%?""", RegexOption.IGNORE_CASE)
     private val FORM_REGEX = Regex("""(?:form|phong độ)[^0-9]{0,12}(\d{1,3})\s*%?""", RegexOption.IGNORE_CASE)
 
+    // Các mối quan hệ xung quanh cầu thủ: đọc giá trị thật từ màn hình để biết ai đang thấp nhất
+    private val COACH_TRUST_REGEX = Regex(
+        """(?:coach\s*(?:trust|rating|relationship|bond|respect)|(?:tin tưởng|uy tín|quan hệ)\s*(?:của\s*)?(?:hlv|huấn luyện viên)|hlv\s*[:=])\s*[:=]?\s*(\d{1,3})\s*%?""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val TEAMMATE_BOND_REGEX = Regex(
+        """(?:teammate\s*(?:bond|trust|relationship|rating|chemistry)|team\s*(?:bond|chemistry|unity|harmony)|(?:gắn kết|quan hệ)\s*(?:đồng đội|phòng thay đồ)|(?:đồng đội|phòng thay đồ)\s*[:=])\s*[:=]?\s*(\d{1,3})\s*%?""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val MEDIA_RATING_REGEX = Regex(
+        """(?:media\s*(?:rating|trust|relationship|reputation|respect)|(?:quan hệ\s*)?truyền thông\s*[:=]|báo chí\s*[:=])\s*[:=]?\s*(\d{1,3})\s*%?""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val AGENT_BOND_REGEX = Regex(
+        """(?:agent\s*(?:bond|trust|relationship|rating)|người đại diện\s*[:=])\s*[:=]?\s*(\d{1,3})\s*%?""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val FAN_LOVE_REGEX = Regex(
+        """(?:fan\s*(?:love|support|rating|trust|relationship)|(?:người hâm mộ|khán giả)\s*[:=])\s*[:=]?\s*(\d{1,3})\s*%?""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private fun percentOrNull(regex: Regex, text: String): Int? =
+        regex.find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 0..100 }
+
     fun inferProfileUpdates(visibleTexts: List<String>, current: LifeProfile): LifeProfile {
         val joined = visibleTexts.joinToString(" | ")
         val lower = joined.lowercase()
@@ -120,7 +145,20 @@ object AutonomousDecisionBrain {
             health = h ?: current.health,
             morale = m ?: current.morale,
             form = f ?: current.form,
+            coachTrust = percentOrNull(COACH_TRUST_REGEX, joined) ?: current.coachTrust,
+            teammateBond = percentOrNull(TEAMMATE_BOND_REGEX, joined) ?: current.teammateBond,
+            mediaRating = percentOrNull(MEDIA_RATING_REGEX, joined) ?: current.mediaRating,
+            agentBond = percentOrNull(AGENT_BOND_REGEX, joined) ?: current.agentBond,
+            fanLove = percentOrNull(FAN_LOVE_REGEX, joined) ?: current.fanLove,
         )
+    }
+
+    /** Thưởng thêm khi nâng mối quan hệ còn thấp, giảm nhẹ khi chỉ "tô" quan hệ đã kín để cân bằng các mối quan hệ. */
+    private fun relationshipBalanceBonus(current: Int): Int = when {
+        current < 55 -> 12
+        current < 70 -> 6
+        current >= 90 -> -6
+        else -> 0
     }
 
     private fun detectPosition(lower: String): FootballPosition? {
@@ -502,8 +540,9 @@ object AutonomousDecisionBrain {
         val hitHumble = hasAny(text, "humble", "khiêm tốn", "hard work", "cố gắng", "nỗ lực", "work harder", "improve", "cải thiện", "focus", "tập trung", "next game", "trận tới", "learn", "học hỏi", "mentor", "responsibility", "nhận trách nhiệm", "xin lỗi", "apologize", "đôi chân trên mặt đất")
         val hitFans = hasAny(text, "fan", "người hâm mộ", "cổ động viên", "supporters", "khán giả", "grateful", "biết ơn", "thank", "cảm ơn")
         val hitMedia = hasAny(text, "respect", "tôn trọng", "praise", "khen", "interview", "họp báo", "gia đình", "family", "positive", "tích cực", "calm", "bình tĩnh", "fair", "công bằng", "đối thủ", "opponent")
+        val hitAgent = hasAny(text, "agent", "người đại diện", "representative", "sponsor", "nhà tài trợ", "tài trợ", "endorsement", "quảng cáo thương hiệu", "contract talks", "đàm phán hợp đồng")
         val negatedRespect = hasAny(text, "không tôn trọng", "don't respect", "disrespect", "thiếu tôn trọng", "không cảm ơn", "không tập trung")
-        val positiveAxes = listOf(hitTeam, hitCoach, hitHumble, hitFans, hitMedia).count { it }
+        val positiveAxes = listOf(hitTeam, hitCoach, hitHumble, hitFans, hitMedia, hitAgent).count { it }
 
         if (positiveAxes > 0 && !negatedRespect) {
             var benefit = if (isPressConference) 72 else 68
@@ -515,11 +554,11 @@ object AutonomousDecisionBrain {
             val boostReasons = mutableListOf<String>()
 
             if (hitTeam) {
-                benefit += if (profile.teammateBond < 78) 28 else 20
+                benefit += (if (profile.teammateBond < 78) 28 else 20) + relationshipBalanceBonus(profile.teammateBond)
                 boostReasons += if (profile.teammateBond < 78) "tăng mạnh gắn kết phòng thay đồ" else "củng cố tinh thần đồng đội"
             }
             if (hitCoach) {
-                benefit += if (profile.coachTrust < 75) 28 else 18
+                benefit += (if (profile.coachTrust < 75) 28 else 18) + relationshipBalanceBonus(profile.coachTrust)
                 boostReasons += if (profile.coachTrust < 75) "lấy lại niềm tin HLV" else "giữ uy tín với HLV"
             }
             if (hitHumble) {
@@ -527,12 +566,16 @@ object AutonomousDecisionBrain {
                 boostReasons += "khiêm tốn & chuyên nghiệp"
             }
             if (hitFans) {
-                benefit += if (profile.fanLove < 78) 20 else 14
+                benefit += (if (profile.fanLove < 78) 20 else 14) + relationshipBalanceBonus(profile.fanLove)
                 boostReasons += "ghi điểm với người hâm mộ"
             }
             if (hitMedia) {
-                benefit += if (profile.mediaRating < 72) 18 else 12
+                benefit += (if (profile.mediaRating < 72) 18 else 12) + relationshipBalanceBonus(profile.mediaRating)
                 if (boostReasons.size < 2) boostReasons += "đối đáp báo chí khéo léo"
+            }
+            if (hitAgent) {
+                benefit += (if (profile.agentBond < 75) 26 else 14) + relationshipBalanceBonus(profile.agentBond)
+                boostReasons += if (profile.agentBond < 75) "củng cố quan hệ người đại diện" else "giữ thiện chí với người đại diện"
             }
             if (positiveAxes >= 2) {
                 benefit += (positiveAxes - 1) * 14
@@ -546,7 +589,8 @@ object AutonomousDecisionBrain {
                 val targetsWeak = (weakRelName == "HLV" && (hitCoach || hitHumble)) ||
                     (weakRelName == "Đồng đội" && hitTeam) ||
                     (weakRelName == "Người hâm mộ" && hitFans) ||
-                    (weakRelName == "Truyền thông" && (hitHumble || hitMedia))
+                    (weakRelName == "Truyền thông" && (hitHumble || hitMedia)) ||
+                    (weakRelName == "Người đại diện" && (hitAgent || hitHumble))
                 if (targetsWeak) {
                     benefit += 26
                     boostReasons += "cứu chỉ số thấp nhất ($weakRelName $weakRelVal%)"
